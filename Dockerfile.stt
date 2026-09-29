@@ -1,17 +1,15 @@
-FROM python:3.12-slim
-
+FROM python:3.12
 WORKDIR /app
 
-# System deps for CTranslate2 and ZMQ
-RUN apt-get update && \
-    apt-get install -y --no-install-recommends gcc g++ libzmq3-dev && \
-    rm -rf /var/lib/apt/lists/*
+# Install system dependencies required for ZeroMQ
+RUN apt-get update && apt-get install -y gcc g++ libzmq3-dev
 
+# Install Python dependencies
 COPY requirements.stt.txt .
-RUN pip install --no-cache-dir -r requirements.stt.txt
+RUN pip install -r requirements.stt.txt
 
+# Copy application code
 COPY stt_worker.py .
 
 EXPOSE 5555
-
 CMD ["python", "stt_worker.py", "--port", "5555", "--workers", "4"]
