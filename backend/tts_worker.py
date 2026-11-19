@@ -9,6 +9,11 @@ import zmq.asyncio
 import edge_tts
 import miniaudio
 
+try:
+    from backend import zmq_security
+except ImportError:
+    import zmq_security
+
 # Default voice (overridden per-request by the Gateway)
 DEFAULT_VOICE = "en-US-JennyNeural"
 
@@ -115,36 +120,44 @@ async def main_async():
     print("Starting Edge TTS Worker (ROUTER)...")
 
     context = zmq.asyncio.Context()
+    authenticator = zmq_security.start_zap_authenticator(context)
     socket = context.socket(zmq.ROUTER)
-    socket.bind("tcp://*:5556")
-    print(f"TTS Worker (ROUTER) listening on tcp://*:5556")
+    server_pub = zmq_security.configure_curve_server(socket)
+    tts_port = int(os.getenv("TTS_PORT", "5556"))
+    socket.bind(f"tcp://*:{tts_port}")
+    print(f"TTS Worker (ROUTER) listening on tcp://*:{tts_port}")
+    print(f"CurveZMQ + ZAP enabled (server key: {server_pub.decode()})")
     print("Voices will be synthesized dynamically.\n")
 
     background_tasks = set()
 
-    while True:
-        try:
-            # Receive multi-part message from ROUTER:
-            # [client_id, empty_frame, voice, text]
-            parts = await socket.recv_multipart()
-            
-            client_id = parts[0]
-            empty = parts[1]
-            
-            if len(parts) >= 4:
-                voice = parts[2].decode()
-                text = parts[3].decode()
-            else:
-                voice = DEFAULT_VOICE
-                text = parts[2].decode() if len(parts) > 2 else ""
+    try:
+        while True:
+            try:
+                # Receive multi-part message from ROUTER:
+                # [client_id, empty_frame, voice, text]
+                parts = await socket.recv_multipart()
 
-            # Dispatch background task immediately
-            task = asyncio.create_task(handle_request(socket, client_id, empty, voice, text))
-            background_tasks.add(task)
-            task.add_done_callback(background_tasks.discard)
+                client_id = parts[0]
+                empty = parts[1]
 
-        except Exception as e:
-            print(f"Router Error: {e}")
+                if len(parts) >= 4:
+                    voice = parts[2].decode()
+                    text = parts[3].decode()
+                else:
+                    voice = DEFAULT_VOICE
+                    text = parts[2].decode() if len(parts) > 2 else ""
+
+                # Dispatch background task immediately
+                task = asyncio.create_task(handle_request(socket, client_id, empty, voice, text))
+                background_tasks.add(task)
+                task.add_done_callback(background_tasks.discard)
+
+            except Exception as e:
+                print(f"Router Error: {e}")
+    finally:
+        socket.close(linger=0)
+        authenticator.stop()
 
 
 def main():

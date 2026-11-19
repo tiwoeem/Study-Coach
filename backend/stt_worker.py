@@ -10,6 +10,11 @@ import zmq.asyncio
 import numpy as np
 from faster_whisper import WhisperModel
 
+try:
+    from backend import zmq_security
+except ImportError:
+    import zmq_security
+
 # ──────────────────────────────────────────────────
 # STT Model Selection
 # ──────────────────────────────────────────────────
@@ -110,41 +115,48 @@ async def main_async():
     args = parse_args()
 
     context = zmq.asyncio.Context()
+    authenticator = zmq_security.start_zap_authenticator(context)
     socket = context.socket(zmq.ROUTER)
+    server_pub = zmq_security.configure_curve_server(socket)
     socket.bind(f"tcp://*:{args.port}")
-    
+
     print(f"STT Worker (ROUTER) listening on tcp://*:{args.port}")
+    print(f"CurveZMQ + ZAP enabled (server key: {server_pub.decode()})")
     print(f"Concurrency: Up to {args.workers} concurrent requests will be batched.")
     print("Models will be loaded on-demand as clients request them.\n")
 
     background_tasks = set()
 
-    while True:
-        try:
-            # Receive multi-part message from ROUTER:
-            # [client_id, empty_frame, model_name, audio_bytes]
-            # Wait, gateway is sending: [model_name, audio_bytes]
-            # Since gateway uses REQ, it actually sends: [client_id, empty, model_name, audio_bytes]
-            parts = await socket.recv_multipart()
-            
-            client_id = parts[0]
-            empty = parts[1]
-            
-            # The remaining parts are what the Gateway explicitly sent
-            if len(parts) >= 4:
-                requested_model = parts[2].decode()
-                audio_bytes = parts[3]
-            else:
-                requested_model = "distil-large-v3"
-                audio_bytes = parts[2] if len(parts) > 2 else b""
+    try:
+        while True:
+            try:
+                # Receive multi-part message from ROUTER:
+                # [client_id, empty_frame, model_name, audio_bytes]
+                # Wait, gateway is sending: [model_name, audio_bytes]
+                # Since gateway uses REQ, it actually sends: [client_id, empty, model_name, audio_bytes]
+                parts = await socket.recv_multipart()
 
-            # Dispatch background task immediately
-            task = asyncio.create_task(handle_request(socket, client_id, empty, requested_model, audio_bytes, args))
-            background_tasks.add(task)
-            task.add_done_callback(background_tasks.discard)
+                client_id = parts[0]
+                empty = parts[1]
 
-        except Exception as e:
-            print(f"Router Error: {e}")
+                # The remaining parts are what the Gateway explicitly sent
+                if len(parts) >= 4:
+                    requested_model = parts[2].decode()
+                    audio_bytes = parts[3]
+                else:
+                    requested_model = "distil-large-v3"
+                    audio_bytes = parts[2] if len(parts) > 2 else b""
+
+                # Dispatch background task immediately
+                task = asyncio.create_task(handle_request(socket, client_id, empty, requested_model, audio_bytes, args))
+                background_tasks.add(task)
+                task.add_done_callback(background_tasks.discard)
+
+            except Exception as e:
+                print(f"Router Error: {e}")
+    finally:
+        socket.close(linger=0)
+        authenticator.stop()
 
 
 def main():

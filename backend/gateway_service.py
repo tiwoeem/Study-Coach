@@ -15,6 +15,11 @@ from fastapi.responses import HTMLResponse, FileResponse
 from groq import AsyncGroq
 from prometheus_client import make_asgi_app, Histogram
 
+try:
+    from backend import zmq_security
+except ImportError:
+    import zmq_security
+
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 PROJECT_ROOT = os.path.dirname(BASE_DIR)
 
@@ -191,6 +196,7 @@ async def get_health():
         "groq_model": GROQ_MODEL,
         "stt_worker": stt_ok,
         "tts_worker": tts_ok,
+        "zmq_security": "CURVE+ZAP",
         "frontend_built": get_frontend_dir() is not None,
     }
 
@@ -217,7 +223,8 @@ async def startup_event():
         groq_client = None
         print("Groq client running in fallback/dummy mode.")
 
-    print("Initializing ZeroMQ Async Context...")
+    print("Initializing ZeroMQ Async Context with CurveZMQ...")
+    zmq_security.load_client_keys()
     zmq_context = zmq.asyncio.Context()
     print("Gateway ready to receive WebSockets.")
 
@@ -226,6 +233,7 @@ def _create_req_socket(addr: str) -> zmq.asyncio.Socket:
     sock = zmq_context.socket(zmq.REQ)
     sock.setsockopt(zmq.LINGER, 0)
     sock.setsockopt(zmq.RCVTIMEO, ZMQ_TIMEOUT_MS)
+    zmq_security.configure_curve_client(sock)
     sock.connect(addr)
     return sock
 

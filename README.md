@@ -8,7 +8,7 @@ An ultra-low-latency, concurrent **Speech-to-Speech AI Study Coach** built on a 
 
 ## Key Highlights
 
-- **M:N Worker Decoupling (ZeroMQ `REQ`/`ROUTER`)**: Lightweight FastAPI WebSocket connections are decoupled from heavy ML inference. `stt_worker.py` batches `faster-whisper` transcription across concurrent clients and keeps loaded models warm in memory (`model_cache`) across disconnects.
+- **M:N Worker Decoupling & CurveZMQ + ZAP Security (`REQ`/`ROUTER`)**: Lightweight FastAPI WebSocket connections are decoupled from heavy ML inference over ZeroMQ. All gateway-to-worker traffic (`5555`, `5556`) uses **Curve25519 end-to-end encryption (CurveZMQ)** and **ZAP mutual authentication**, rejecting unauthorized or plaintext TCP peers while keeping `faster-whisper` models warm in `model_cache` across disconnects.
 - **Per-Connection Silero VAD Isolation**: The gateway loads Silero VAD (~2.08 MB) once from disk at startup and clones an isolated instance (`copy.deepcopy(vad_model)`) along with a per-connection chunking state machine for each WebSocket so concurrent streams never corrupt each other's in-place recurrent `_state`/`_context` tensors (freed automatically when the client disconnects).
 - **Real-Time Clause Streaming**: Tokens stream from Groq (`openai/gpt-oss-20b` by default) to both the browser chat transcript (`ai_delta`) and the `edge-tts` worker clause-by-clause on sentence punctuation, cutting time-to-first-audio.
 - **WebAudio React 19 UI**: Hardware-native `AudioContext` capture downsampled to 16 kHz PCM, coalesced 24 kHz TTS playback, live canvas waveform visualizer, mic mute toggle, starter prompts, and inline text-prompt fallback.
@@ -23,8 +23,9 @@ voice-ai/
 ├── backend/                      # Core FastAPI Gateway & ZeroMQ Workers
 │   ├── __init__.py
 │   ├── gateway_service.py        # FastAPI WebSocket Gateway + Silero VAD + Groq LLM
-│   ├── stt_worker.py             # ZeroMQ ROUTER Worker (Faster-Whisper STT)
-│   ├── tts_worker.py             # ZeroMQ ROUTER Worker (Edge-TTS + macOS fallback)
+│   ├── stt_worker.py             # ZeroMQ ROUTER Worker (Faster-Whisper + CurveZMQ/ZAP)
+│   ├── tts_worker.py             # ZeroMQ ROUTER Worker (Edge-TTS + CurveZMQ/ZAP)
+│   ├── zmq_security.py           # Curve25519 (CurveZMQ) & ZAP Mutual Auth Helpers
 │   └── dashboard.html            # Live Prometheus Observability Dashboard
 ├── frontend/                     # React 19 + Vite Web Application
 │   ├── src/
@@ -43,7 +44,8 @@ voice-ai/
 │   ├── client.py                 # Interactive Terminal Voice Client (PyAudio)
 │   ├── load_test.py              # M:N Concurrency & Edge-Case Load Tester
 │   ├── measure_metrics.py        # Single-Turn E2E Latency & Prometheus Profiler
-│   ├── test_stt.py               # ZeroMQ STT Worker Smoke Test
+│   ├── generate_zmq_keys.py      # Provision Curve25519 Keypairs & VM Env Vars
+│   ├── test_stt.py               # ZeroMQ STT Worker Smoke Test (CurveZMQ)
 │   └── test_payload.pcm          # Sample 16kHz 16-bit Mono PCM Audio Payload
 ├── docker/                       # Container Definitions & Scoped Requirements
 │   ├── Dockerfile.gateway
@@ -73,13 +75,13 @@ Browser (React + WebAudio)
 FastAPI Gateway (backend/gateway_service.py :8000)
    ├──► Silero VAD (per-connection deepcopy + chunking state machine) ──► emits vad_triggered
    │       │
-   │       ▼ ZeroMQ REQ -> ROUTER (tcp://localhost:5555)
+   │       ▼ CurveZMQ + ZAP (ZeroMQ REQ -> ROUTER, tcp://localhost:5555)
    ├──► STT Worker (backend/stt_worker.py) ──► Faster-Whisper (shared warm model_cache)
    │       │
    │       ▼
    ├──► Groq LLM Streaming (openai/gpt-oss-20b) ──► streams ai_delta tokens
    │       │
-   │       ▼ clause split [.!?] -> ZeroMQ REQ -> ROUTER (tcp://localhost:5556)
+   │       ▼ clause split [.!?] -> CurveZMQ + ZAP (REQ -> ROUTER, tcp://localhost:5556)
    ├──► TTS Worker (backend/tts_worker.py) ──► Edge-TTS / macOS say (24kHz PCM)
    │       │
    │       ▼ binary PCM frames + tts_done
@@ -200,6 +202,42 @@ Run from the project root while the workers and gateway are up:
 
 ---
 
+## Multi-VM Deployment & ZeroMQ Security (CurveZMQ + ZAP)
+
+When the Gateway, STT Worker, and TTS Worker are deployed across separate VMs or untrusted networks, all ZeroMQ TCP traffic (`5555` / `5556`) is protected by **Curve25519 mutual authentication and encryption** ([backend/zmq_security.py](backend/zmq_security.py)):
+
+1. **Transport Encryption (CurveZMQ)**: Every `ROUTER` socket (`CURVE_SERVER=True`) and `REQ` socket (`CURVE_PUBLICKEY`, `CURVE_SECRETKEY`, `CURVE_SERVERKEY`) performs an elliptic-curve Diffie-Hellman handshake, encrypting all audio frames and transcripts in transit.
+2. **Peer Authorization (ZAP)**: Both workers run `AsyncioAuthenticator` bound to `inproc://zeromq.zap.01`. During the handshake, libzmq sends the client's public key to ZAP; any peer that is plaintext or presents a key not listed in `ZMQ_AUTHORIZED_CLIENT_KEYS` (or `certs/authorized_clients/`) is rejected immediately before reaching application handlers.
+
+### Provisioning Keys Across Separate VMs
+
+1. Run the key generator on a trusted machine:
+   ```bash
+   ./venv/bin/python scripts/generate_zmq_keys.py --force
+   ```
+   This writes local certificate files under `certs/` (gitignored) and prints ready-to-copy environment variables.
+
+2. **STT / TTS Worker VM(s)** — configure the server keypair and allowed client key(s):
+   ```env
+   ZMQ_SERVER_PUBLIC_KEY=<generated-server-public-key>
+   ZMQ_SERVER_SECRET_KEY=<generated-server-secret-key>
+   ZMQ_AUTHORIZED_CLIENT_KEYS=<comma-separated-gateway-client-public-keys>
+   ```
+
+3. **Gateway VM** — configure its own client identity and pin the worker server public key:
+   ```env
+   GROQ_API_KEY=<your-groq-key>
+   ZMQ_CLIENT_PUBLIC_KEY=<generated-client-public-key>
+   ZMQ_CLIENT_SECRET_KEY=<generated-client-secret-key>
+   ZMQ_SERVER_PUBLIC_KEY=<generated-server-public-key>
+   STT_WORKER_ADDR=tcp://<STT_VM_IP>:5555
+   TTS_WORKER_ADDR=tcp://<TTS_VM_IP>:5556
+   ```
+
+> **Local Single-Machine Mode**: If `ZMQ_*` environment variables are not set, the Gateway and Workers automatically generate and lock a shared local keypair in `certs/` on startup—no manual setup required.
+
+---
+
 ## Environment Variables
 
 | Variable | Default | Description |
@@ -208,3 +246,9 @@ Run from the project root while the workers and gateway are up:
 | `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq chat completion model ID |
 | `STT_WORKER_ADDR` | `tcp://localhost:5555` | ZeroMQ address for the STT worker (`tcp://stt-worker:5555` in Docker) |
 | `TTS_WORKER_ADDR` | `tcp://localhost:5556` | ZeroMQ address for the TTS worker (`tcp://tts-worker:5556` in Docker) |
+| `ZMQ_SERVER_PUBLIC_KEY` | Auto (`certs/`) | 40-char Z85 Curve25519 public key for STT/TTS `ROUTER` workers (pinned by Gateway) |
+| `ZMQ_SERVER_SECRET_KEY` | Auto (`certs/`) | 40-char Z85 Curve25519 secret key for STT/TTS `ROUTER` workers |
+| `ZMQ_CLIENT_PUBLIC_KEY` | Auto (`certs/`) | 40-char Z85 Curve25519 public key for Gateway `REQ` sockets |
+| `ZMQ_CLIENT_SECRET_KEY` | Auto (`certs/`) | 40-char Z85 Curve25519 secret key for Gateway `REQ` sockets |
+| `ZMQ_AUTHORIZED_CLIENT_KEYS` | `ZMQ_CLIENT_PUBLIC_KEY` | Comma-separated allowed client Z85 public keys enforced by ZAP on workers |
+| `ZMQ_CERTS_DIR` | `./certs` | Directory for `.key` / `.key_secret` and `authorized_clients/` certificates |

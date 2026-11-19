@@ -10,6 +10,7 @@ RUN pip install -r requirements.tts.txt
 
 # Copy application code
 COPY backend/tts_worker.py .
+COPY backend/zmq_security.py .
 
 EXPOSE 5556
 CMD ["python", "tts_worker.py"]

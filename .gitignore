@@ -12,6 +12,9 @@ __pycache__/
 *.wav
 logs/
 
+# Security / CurveZMQ private keys
+certs/
+
 # Personal/Auxiliary Subprojects
 screen-time/
 
