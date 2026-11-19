@@ -1,7 +1,11 @@
 import asyncio
 import json
+import shutil
+import subprocess
+import tempfile
 import time
 import re
+import wave
 import aiohttp
 import websockets
 import edge_tts
@@ -21,16 +25,39 @@ CHUNK_SIZE = 2048
 CHUNK_INTERVAL = 0.064  # 64ms for 2048 bytes at 16kHz 16-bit
 SILENCE_DURATION = 1.5
 
+
+def _generate_with_say(text: str) -> bytes:
+    fd, tmp_wav = tempfile.mkstemp(suffix=".wav")
+    os.close(fd)
+    try:
+        subprocess.run(
+            ["say", "-v", "Samantha", "-o", tmp_wav, "--data-format=LEI16@16000", text],
+            check=True,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.PIPE,
+        )
+        with wave.open(tmp_wav, "rb") as wf:
+            return wf.readframes(wf.getnframes())
+    finally:
+        if os.path.exists(tmp_wav):
+            os.remove(tmp_wav)
+
+
 async def generate_payload(text: str) -> bytes:
     """Dynamically generates 16kHz PCM audio for a given text."""
-    comm = edge_tts.Communicate(text, "en-US-JennyNeural")
-    mp3_chunks = []
-    async for chunk in comm.stream():
-        if chunk["type"] == "audio":
-            mp3_chunks.append(chunk["data"])
-    mp3_data = b"".join(mp3_chunks)
-    decoded = miniaudio.decode(mp3_data, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=16000)
-    return decoded.samples.tobytes()
+    try:
+        comm = edge_tts.Communicate(text, "en-US-JennyNeural")
+        mp3_chunks = []
+        async for chunk in comm.stream():
+            if chunk["type"] == "audio":
+                mp3_chunks.append(chunk["data"])
+        mp3_data = b"".join(mp3_chunks)
+        decoded = miniaudio.decode(mp3_data, output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1, sample_rate=16000)
+        return decoded.samples.tobytes()
+    except Exception:
+        if shutil.which("say"):
+            return await asyncio.to_thread(_generate_with_say, text)
+        raise
 
 async def simulate_normal_client(client_id: int):
     """Simulates a normal client connecting, speaking a unique sentence, and waiting for a response."""

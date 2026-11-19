@@ -1,110 +1,205 @@
-# Study Voice Coach (Scalable Voice AI Gateway)
+# Study Voice Coach — Scalable Voice AI Pipeline
 
 [![CI — Build, Boot & Test](https://github.com/tiwoeeeem/study-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/tiwoeeeem/study-coach/actions/workflows/ci.yml)
 
-An ultra-low latency, Highly-Concurrent Voice AI Pipeline designed to act as a conversational study coach.
-It ingests raw binary audio streams over WebSockets, intelligently chunks the audio using PyTorch Silero VAD, routes the audio to a scalable ZeroMQ worker pool for Speech-To-Text (Faster-Whisper), processes the text through a Groq-powered LLM, and streams the responses back via a Text-To-Speech (Edge-TTS) worker.
+An ultra-low-latency, concurrent **Speech-to-Speech AI Study Coach** built on a decoupled **Many-to-Few (M:N) microservices architecture** with live **Prometheus observability**.
 
-## Architecture
+---
 
-The system is built on a **Many-to-Few (M:N) Architecture**. Instead of loading ML models 1:1 for every user (which crashes GPUs/CPUs and wastes memory), this architecture decouples the WebSocket connection handling from the heavy ML inference.
+## Key Highlights
 
-1. **FastAPI Gateway (`gateway_service.py`)**:
-   - Handles 1000s of lightweight WebSocket connections.
-   - Runs PyTorch Silero VAD (Voice Activity Detection) natively to chunk raw `.pcm` audio streams by isolating active speech from silence.
-   - Forwards audio chunks over ZeroMQ.
-2. **ZeroMQ Worker Pools**:
-   - `stt_worker.py`: Subscribes to STT jobs using a ZeroMQ `ROUTER` socket. It batches inference through CTranslate2 `faster-whisper`.
-   - `tts_worker.py`: Subscribes to TTS jobs, synthezises speech via `edge-tts` and streams bytes back to the gateway.
-3. **LLM Processor**:
-   - The Gateway streams the transcribed text to a Groq LLM (e.g. `llama3-8b-8192`).
-   - It parses sentence clauses in real-time and streams them to the TTS worker to achieve ultra-low Time-To-First-Token (TTFT) latency.
+- **M:N Worker Decoupling (ZeroMQ `REQ`/`ROUTER`)**: Lightweight FastAPI WebSocket connections are decoupled from heavy ML inference. `stt_worker.py` batches `faster-whisper` transcription across concurrent clients and keeps loaded models warm in memory (`model_cache`) across disconnects.
+- **Per-Connection Silero VAD**: Each WebSocket gets an isolated `copy.deepcopy(vad_model)` state machine so thousands of concurrent streams never corrupt shared LSTM states, while sharing a single base model in RAM.
+- **Real-Time Clause Streaming**: Tokens stream from Groq (`openai/gpt-oss-20b` by default) to both the browser chat transcript (`ai_delta`) and the `edge-tts` worker clause-by-clause on sentence punctuation, cutting time-to-first-audio.
+- **WebAudio React 19 UI**: Hardware-native `AudioContext` capture downsampled to 16 kHz PCM, coalesced 24 kHz TTS playback, live canvas waveform visualizer, mic mute toggle, starter prompts, and inline text-prompt fallback.
+- **Prometheus Observability Dashboard (`/dashboard`)**: Dark glassmorphism telemetry UI displaying `p50`/`p95` latency quantiles, stage latency breakdown, live histogram bucket distributions, gateway RAM/CPU, and per-turn interaction logs.
 
-## Features
+---
 
-- **Real-Time VAD Chunking**: Accurately detects when the user starts and stops speaking using Silero VAD.
-- **Thread-Safe ML Execution**: Isolated model states per-connection to prevent multi-threading memory corruption on the CPU/GPU.
-- **Prometheus Metrics**: Live metrics dashboard for tracking VAD latency, STT/TTS processing times, and LLM TTFT.
-- **Edge-Case Resilient**: Full ASGI `try-except-finally` hardening prevents hanging workers during sudden client disconnects, malformed JSON configs, or silent clients.
-- **Containerized Microservices**: Each service has its own Dockerfile and isolated dependency set, orchestrated via Docker Compose.
-- **CI/CD Pipeline**: GitHub Actions workflow that builds, boots, and runs the full test suite on every push.
+## Project Structure
 
-## 🐳 Docker Deployment (Recommended)
+```text
+voice-ai/
+├── backend/                      # Core FastAPI Gateway & ZeroMQ Workers
+│   ├── __init__.py
+│   ├── gateway_service.py        # FastAPI WebSocket Gateway + Silero VAD + Groq LLM
+│   ├── stt_worker.py             # ZeroMQ ROUTER Worker (Faster-Whisper STT)
+│   ├── tts_worker.py             # ZeroMQ ROUTER Worker (Edge-TTS + macOS fallback)
+│   └── dashboard.html            # Live Prometheus Observability Dashboard
+├── frontend/                     # React 19 + Vite Web Application
+│   ├── src/
+│   │   ├── components/
+│   │   │   ├── SetupScreen.jsx   # Voice/STT model picker + live /api/health checks
+│   │   │   └── SessionScreen.jsx # Live voice/text chat + waveform + mute controls
+│   │   ├── hooks/
+│   │   │   └── useAudioSession.js
+│   │   ├── App.jsx
+│   │   ├── index.css
+│   │   └── main.jsx
+│   ├── index.html
+│   ├── package.json
+│   └── vite.config.js            # Dev proxy for /ws, /api, /metrics, /dashboard
+├── scripts/                      # CLI Client, Load Testing & Benchmarking Tools
+│   ├── client.py                 # Interactive Terminal Voice Client (PyAudio)
+│   ├── load_test.py              # M:N Concurrency & Edge-Case Load Tester
+│   ├── measure_metrics.py        # Single-Turn E2E Latency & Prometheus Profiler
+│   ├── test_stt.py               # ZeroMQ STT Worker Smoke Test
+│   └── test_payload.pcm          # Sample 16kHz 16-bit Mono PCM Audio Payload
+├── docker/                       # Container Definitions & Scoped Requirements
+│   ├── Dockerfile.gateway
+│   ├── Dockerfile.stt
+│   ├── Dockerfile.tts
+│   ├── requirements.gateway.txt
+│   ├── requirements.stt.txt
+│   ├── requirements.tts.txt
+│   └── requirements.test.txt
+├── demo/                         # Demo Screen Recording & Links
+├── .github/workflows/ci.yml      # GitHub Actions CI Pipeline
+├── .env.example                  # Environment Variable Template
+├── docker-compose.yml            # Multi-Container Docker Compose Config
+├── requirements.txt              # Unified Local Python Dependencies
+├── start.sh                      # One-Command Local Stack Launcher
+└── README.md
+```
 
-The fastest way to get the entire stack running:
+---
+
+## Architecture & Data Flow
+
+```text
+Browser (React + WebAudio)
+   │  16kHz PCM audio chunks (or JSON user_text) over WebSocket (/ws/audio)
+   ▼
+FastAPI Gateway (backend/gateway_service.py :8000)
+   ├──► Silero VAD (per-connection state copy) ──► emits vad_triggered
+   │       │
+   │       ▼ ZeroMQ REQ -> ROUTER (tcp://localhost:5555)
+   ├──► STT Worker (backend/stt_worker.py) ──► Faster-Whisper (warm model_cache)
+   │       │
+   │       ▼
+   ├──► Groq LLM Streaming (openai/gpt-oss-20b) ──► streams ai_delta tokens
+   │       │
+   │       ▼ clause split [.!?] -> ZeroMQ REQ -> ROUTER (tcp://localhost:5556)
+   ├──► TTS Worker (backend/tts_worker.py) ──► Edge-TTS / macOS say (24kHz PCM)
+   │       │
+   │       ▼ binary PCM frames + tts_done
+   └──► Browser Speaker Playback & Prometheus /metrics/
+```
+
+---
+
+## Quick Start
+
+### Prerequisites
+
+- **Python 3.12** & **Node.js 20+**
+- **Groq API Key** (free at [console.groq.com](https://console.groq.com), or use `dummy` for mock LLM testing)
+
+### 1. Initial Setup (One-Time)
 
 ```bash
-# Clone the repository
-git clone https://github.com/tiwoeeeem/study-coach.git
-cd study-coach
+# 1. Create and activate Python virtual environment
+python3 -m venv venv
+source venv/bin/activate
 
-# Set your API key (use "dummy" for testing without a real LLM)
-export GROQ_API_KEY="your-groq-api-key"
+# 2. Install Python dependencies
+pip install -r requirements.txt
 
-# Build and start all services
+# 3. Install frontend dependencies and build the React bundle
+npm --prefix frontend install
+npm --prefix frontend run build
+
+# 4. Configure environment variables
+cp .env.example .env
+# Edit .env and set GROQ_API_KEY="your-actual-groq-key"
+```
+
+---
+
+### 2. Run the Full Stack
+
+#### Option A: One-Command Launch (Recommended for Demos)
+
+Runs the STT worker, TTS worker, and FastAPI Gateway together and cleans up workers on `Ctrl+C`:
+
+```bash
+./start.sh
+```
+
+#### Option B: Manual Multi-Terminal Setup (Best for Live Debugging / Logs)
+
+Run each service in a separate terminal from the project root:
+
+```bash
+# Terminal 1 — Speech-to-Text Worker (ZeroMQ :5555)
+./venv/bin/python backend/stt_worker.py --workers 4 --precision int8
+
+# Terminal 2 — Text-to-Speech Worker (ZeroMQ :5556)
+./venv/bin/python backend/tts_worker.py
+
+# Terminal 3 — FastAPI Gateway + Built Frontend + Dashboard (:8000)
+./venv/bin/uvicorn backend.gateway_service:app --host 0.0.0.0 --port 8000
+```
+
+> **Optional Frontend Hot-Reload (Development)**: If you want Vite HMR while editing React files, keep Terminal 1–3 running and start a 4th terminal:
+> ```bash
+> npm --prefix frontend run dev
+> ```
+> Vite proxies `/ws`, `/api`, `/metrics`, and `/dashboard` to `http://localhost:8000` automatically. Open `http://localhost:5173`.
+
+#### Option C: Docker Compose
+
+```bash
+cp .env.example .env
+# Set GROQ_API_KEY in .env (or export GROQ_API_KEY="dummy" for mock LLM tests)
 docker compose up --build
 ```
 
-This boots three containers:
-| Service | Container | Port | Description |
-|---------|-----------|------|-------------|
-| Gateway | `gateway` | `8000` (exposed) | FastAPI + Silero VAD + WebSocket handler |
-| STT Worker | `stt-worker` | `5555` (internal) | Faster-Whisper via ZeroMQ ROUTER |
-| TTS Worker | `tts-worker` | `5556` (internal) | Edge-TTS via ZeroMQ ROUTER |
-
-To stop everything:
+Stop containers with:
 
 ```bash
 docker compose down
 ```
 
-## 💻 Local Development Setup
+---
 
-If you prefer running without Docker:
+## Endpoints & UI
 
-1. **Clone & Environment**:
+| Endpoint | Purpose |
+| :--- | :--- |
+| `http://localhost:8000/` | **Study Coach Web UI** (Setup screen + live voice/text session) |
+| `http://localhost:8000/dashboard` | **Prometheus Observability Dashboard** (KPIs, p50/p95, histograms, turn logs) |
+| `http://localhost:8000/api/health` | **JSON Health Check** (Gateway, VAD, Groq config, STT & TTS worker TCP probes) |
+| `http://localhost:8000/metrics/` | **Raw Prometheus Scrape Endpoint** |
+| `ws://localhost:8000/ws/audio` | **Bidirectional Audio & Event WebSocket** |
 
-```bash
-git clone https://github.com/tiwoeeeem/study-coach.git
-cd study-coach
-python3 -m venv venv
-source venv/bin/activate
-pip install -r requirements.txt
-```
+---
 
-2. **API Keys**:
+## CLI Client, Load Testing & Benchmarks
 
-```bash
-export GROQ_API_KEY="your-groq-api-key"
-```
-
-3. **Start the ZeroMQ Workers** (separate terminals):
+Run from the project root while the workers and gateway are up:
 
 ```bash
-python stt_worker.py --workers 4 --precision int8
-python tts_worker.py
+# Interactive terminal voice client (requires PyAudio & microphone)
+./venv/bin/python scripts/client.py
+
+# Concurrent M:N load & edge-case test suite (8 clients + disconnect/malformed/silent edge cases)
+./venv/bin/python scripts/load_test.py
+
+# Single-turn end-to-end latency & Prometheus report using sample PCM audio
+./venv/bin/python scripts/measure_metrics.py scripts/test_payload.pcm
+
+# Direct ZeroMQ STT worker smoke test
+./venv/bin/python scripts/test_stt.py
 ```
 
-4. **Start the API Gateway**:
+---
 
-```bash
-uvicorn gateway_service:app --port 8000
-```
+## Environment Variables
 
-## Load Testing
-
-The repository includes a rigorous load-testing suite (`load_test.py`) that simulates multiple clients connecting concurrently.
-
-```bash
-pip install -r requirements.test.txt
-python load_test.py
-```
-
-## 📊 Metrics
-
-| Pipeline Stage | Average Latency |
-|---|---|
-| **VAD Chunking Latency** | 4.5 ms |
-| **STT Transcription Round Trip** | 7.94 s |
-| **LLM Time-To-First-Token (TTFT)** | 17 ms |
-| **TTS Generation Round Trip** | 1.11 s |
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `GROQ_API_KEY` | `""` | Required for live Groq LLM responses (set `"dummy"` for offline/CI mock responses) |
+| `GROQ_MODEL` | `openai/gpt-oss-20b` | Groq chat completion model ID |
+| `STT_WORKER_ADDR` | `tcp://localhost:5555` | ZeroMQ address for the STT worker (`tcp://stt-worker:5555` in Docker) |
+| `TTS_WORKER_ADDR` | `tcp://localhost:5556` | ZeroMQ address for the TTS worker (`tcp://tts-worker:5556` in Docker) |

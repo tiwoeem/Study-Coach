@@ -2,7 +2,7 @@ services:
   gateway:
     build:
       context: .
-      dockerfile: Dockerfile.gateway
+      dockerfile: docker/Dockerfile.gateway
     ports:
       - "8000:8000"
     env_file:
@@ -25,7 +25,7 @@ services:
   stt-worker:
     build:
       context: .
-      dockerfile: Dockerfile.stt
+      dockerfile: docker/Dockerfile.stt
     expose:
       - "5555"
     healthcheck:
@@ -38,7 +38,7 @@ services:
   tts-worker:
     build:
       context: .
-      dockerfile: Dockerfile.tts
+      dockerfile: docker/Dockerfile.tts
     expose:
       - "5556"
     healthcheck:

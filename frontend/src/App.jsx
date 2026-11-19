@@ -10,8 +10,15 @@ function App() {
     messages,
     currentAiText,
     analyserRef,
+    isMuted,
+    micAvailable,
+    error,
+    sessionConfig,
     startSession,
     endSession,
+    toggleMute,
+    sendTextMessage,
+    clearError,
   } = useAudioSession();
 
   const isInSession = status === 'connecting' || status === 'connected';
@@ -25,7 +32,13 @@ function App() {
   };
 
   if (!isInSession) {
-    return <SetupScreen onStart={handleStart} />;
+    return (
+      <SetupScreen
+        onStart={handleStart}
+        error={error}
+        onDismissError={clearError}
+      />
+    );
   }
 
   return (
@@ -35,6 +48,13 @@ function App() {
       messages={messages}
       currentAiText={currentAiText}
       analyserRef={analyserRef}
+      isMuted={isMuted}
+      micAvailable={micAvailable}
+      error={error}
+      sessionConfig={sessionConfig}
+      onToggleMute={toggleMute}
+      onSendText={sendTextMessage}
+      onDismissError={clearError}
       onEnd={handleEnd}
     />
   );

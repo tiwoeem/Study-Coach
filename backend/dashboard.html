@@ -1,0 +1,1370 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="color-scheme" content="dark" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Study Coach — Prometheus Observability</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg-primary: #08090d;
+      --bg-elevated: #11131b;
+      --bg-card: rgba(255, 255, 255, 0.04);
+      --bg-card-hover: rgba(255, 255, 255, 0.065);
+      --border-glass: rgba(255, 255, 255, 0.08);
+      --border-glass-strong: rgba(255, 255, 255, 0.16);
+      --text-primary: #f0f0f5;
+      --text-secondary: rgba(240, 240, 245, 0.65);
+      --text-muted: rgba(240, 240, 245, 0.4);
+      --accent-blue: #3b82f6;
+      --accent-cyan: #06b6d4;
+      --accent-violet: #8b5cf6;
+      --accent-green: #22c55e;
+      --accent-amber: #f59e0b;
+      --accent-red: #ef4444;
+      --radius-lg: 18px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --font-sans: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      font-family: var(--font-sans);
+      background-color: var(--bg-primary);
+      color: var(--text-primary);
+      min-height: 100dvh;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+      scrollbar-width: thin;
+      scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
+    }
+
+    @supports not (scrollbar-color: auto) {
+      ::-webkit-scrollbar {
+        width: 8px;
+        height: 8px;
+      }
+      ::-webkit-scrollbar-thumb {
+        background: rgba(255, 255, 255, 0.14);
+        border-radius: 4px;
+      }
+      ::-webkit-scrollbar-track {
+        background: transparent;
+      }
+    }
+
+    :focus-visible {
+      outline: 2px solid var(--accent-blue);
+      outline-offset: 2px;
+    }
+
+    .bg-mesh {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      background:
+        radial-gradient(ellipse 65% 50% at 10% 10%, rgba(59, 130, 246, 0.11) 0%, transparent 65%),
+        radial-gradient(ellipse 55% 55% at 90% 15%, rgba(139, 92, 246, 0.10) 0%, transparent 65%),
+        radial-gradient(ellipse 50% 45% at 50% 95%, rgba(6, 182, 212, 0.06) 0%, transparent 65%);
+      animation: mesh-shift 28s ease-in-out infinite alternate;
+    }
+
+    @keyframes mesh-shift {
+      0%   { filter: hue-rotate(0deg); }
+      100% { filter: hue-rotate(25deg); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .bg-mesh,
+      .live-dot::after {
+        animation: none !important;
+      }
+    }
+
+    .page-shell {
+      position: relative;
+      z-index: 1;
+      max-width: 1320px;
+      margin: 0 auto;
+      padding: 24px 24px 48px;
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+
+    /* ─── Header ─── */
+    .topbar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 18px 22px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-lg);
+      backdrop-filter: blur(18px);
+    }
+
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+    }
+
+    .brand-icon {
+      width: 42px;
+      height: 42px;
+      border-radius: 12px;
+      background: linear-gradient(135deg, var(--accent-blue), var(--accent-violet));
+      display: grid;
+      place-items: center;
+      font-size: 1.25rem;
+      box-shadow: 0 6px 20px rgba(59, 130, 246, 0.25);
+      flex-shrink: 0;
+    }
+
+    .brand h1 {
+      font-size: 1.2rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+    }
+
+    .brand p {
+      font-size: 0.78rem;
+      color: var(--text-secondary);
+    }
+
+    .topbar-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .poll-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: rgba(34, 197, 94, 0.08);
+      border: 1px solid rgba(34, 197, 94, 0.24);
+      color: #bbf7d0;
+      font-size: 0.76rem;
+      font-weight: 600;
+    }
+
+    .poll-pill.paused {
+      background: rgba(245, 158, 11, 0.08);
+      border-color: rgba(245, 158, 11, 0.26);
+      color: #fde68a;
+    }
+
+    .poll-pill.error {
+      background: rgba(239, 68, 68, 0.1);
+      border-color: rgba(239, 68, 68, 0.28);
+      color: #fecaca;
+    }
+
+    .live-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: currentColor;
+      position: relative;
+    }
+
+    .poll-pill:not(.paused):not(.error) .live-dot::after {
+      content: '';
+      position: absolute;
+      inset: -4px;
+      border-radius: 50%;
+      border: 2px solid currentColor;
+      animation: pulse-ring 1.8s ease-out infinite;
+    }
+
+    @keyframes pulse-ring {
+      0%   { transform: scale(0.7); opacity: 0.85; }
+      100% { transform: scale(2); opacity: 0; }
+    }
+
+    .btn, .select-rate {
+      font-family: var(--font-sans);
+      font-size: 0.78rem;
+      font-weight: 500;
+      padding: 7px 13px;
+      border-radius: 10px;
+      border: 1px solid var(--border-glass);
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-primary);
+      text-decoration: none;
+      cursor: pointer;
+      transition: all 0.18s ease;
+    }
+
+    .select-rate {
+      background-color: var(--bg-elevated);
+    }
+
+    .select-rate option {
+      background-color: var(--bg-elevated);
+      color: var(--text-primary);
+    }
+
+    .btn:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--border-glass-strong);
+    }
+
+    .btn-primary {
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.22), rgba(139, 92, 246, 0.22));
+      border-color: rgba(59, 130, 246, 0.35);
+    }
+
+    .btn-primary:hover {
+      background: linear-gradient(135deg, rgba(59, 130, 246, 0.32), rgba(139, 92, 246, 0.32));
+    }
+
+    /* ─── Health Strip ─── */
+    .health-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 18px;
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-md);
+      backdrop-filter: blur(14px);
+    }
+
+    .health-badges {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+
+    .health-label {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-muted);
+      margin-right: 4px;
+    }
+
+    .svc-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.74rem;
+      font-weight: 500;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid var(--border-glass);
+      background: rgba(255, 255, 255, 0.03);
+      color: var(--text-secondary);
+    }
+
+    .svc-dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: #6b7280;
+    }
+
+    .svc-pill.ok {
+      color: #bbf7d0;
+      border-color: rgba(34, 197, 94, 0.25);
+      background: rgba(34, 197, 94, 0.08);
+    }
+    .svc-pill.ok .svc-dot { background: var(--accent-green); }
+
+    .svc-pill.warn {
+      color: #fde68a;
+      border-color: rgba(245, 158, 11, 0.26);
+      background: rgba(245, 158, 11, 0.08);
+    }
+    .svc-pill.warn .svc-dot { background: var(--accent-amber); }
+
+    .svc-pill.down {
+      color: #fecaca;
+      border-color: rgba(239, 68, 68, 0.28);
+      background: rgba(239, 68, 68, 0.08);
+    }
+    .svc-pill.down .svc-dot { background: var(--accent-red); }
+
+    .scrape-meta {
+      font-family: var(--font-mono);
+      font-size: 0.74rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* ─── KPI Grid ─── */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(5, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .kpi-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-lg);
+      padding: 18px;
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      position: relative;
+      overflow: hidden;
+      transition: border-color 0.2s, transform 0.2s;
+    }
+
+    .kpi-card:hover {
+      border-color: var(--border-glass-strong);
+      transform: translateY(-2px);
+    }
+
+    .kpi-card::before {
+      content: '';
+      position: absolute;
+      inset: 0 0 auto 0;
+      height: 2px;
+      background: var(--kpi-accent, var(--accent-blue));
+      opacity: 0.85;
+    }
+
+    .kpi-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .kpi-title {
+      font-size: 0.72rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--text-secondary);
+    }
+
+    .kpi-tag {
+      font-family: var(--font-mono);
+      font-size: 0.68rem;
+      padding: 2px 7px;
+      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.05);
+      color: var(--text-secondary);
+    }
+
+    .kpi-value {
+      font-family: var(--font-mono);
+      font-size: 1.75rem;
+      font-weight: 700;
+      letter-spacing: -0.03em;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .kpi-value .unit {
+      font-size: 0.9rem;
+      font-weight: 500;
+      color: var(--text-secondary);
+      margin-left: 3px;
+    }
+
+    .kpi-sub {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+      font-family: var(--font-mono);
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      font-variant-numeric: tabular-nums;
+      padding-top: 8px;
+      border-top: 1px solid rgba(255, 255, 255, 0.06);
+    }
+
+    /* ─── Breakdown & Histograms ─── */
+    .panel-card {
+      background: var(--bg-card);
+      border: 1px solid var(--border-glass);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      backdrop-filter: blur(18px);
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+
+    .panel-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .panel-title {
+      font-size: 0.95rem;
+      font-weight: 600;
+      letter-spacing: -0.01em;
+    }
+
+    .panel-subtitle {
+      font-size: 0.76rem;
+      color: var(--text-secondary);
+    }
+
+    .breakdown-bar {
+      display: flex;
+      height: 18px;
+      width: 100%;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--border-glass);
+    }
+
+    .bar-seg {
+      height: 100%;
+      transition: width 0.35s ease;
+      min-width: 0;
+    }
+
+    .seg-vad { background: var(--accent-cyan); }
+    .seg-stt { background: var(--accent-amber); }
+    .seg-llm { background: var(--accent-violet); }
+    .seg-tts { background: var(--accent-blue); }
+
+    .breakdown-legend {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .legend-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 12px;
+      border-radius: var(--radius-sm);
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.05);
+      font-size: 0.76rem;
+    }
+
+    .legend-left {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      color: var(--text-secondary);
+    }
+
+    .legend-swatch {
+      width: 10px;
+      height: 10px;
+      border-radius: 3px;
+      flex-shrink: 0;
+    }
+
+    .legend-val {
+      font-family: var(--font-mono);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    .hist-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .hist-card {
+      background: rgba(255, 255, 255, 0.025);
+      border: 1px solid rgba(255, 255, 255, 0.06);
+      border-radius: var(--radius-md);
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .hist-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 6px;
+    }
+
+    .hist-name {
+      font-size: 0.78rem;
+      font-weight: 600;
+    }
+
+    .hist-total {
+      font-family: var(--font-mono);
+      font-size: 0.7rem;
+      color: var(--text-secondary);
+    }
+
+    .hist-bars {
+      height: 74px;
+      display: flex;
+      align-items: flex-end;
+      gap: 4px;
+      padding-top: 8px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .hist-col {
+      flex: 1;
+      height: 100%;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-end;
+      align-items: center;
+      position: relative;
+    }
+
+    .hist-fill {
+      width: 100%;
+      border-radius: 3px 3px 0 0;
+      background: var(--hist-color, var(--accent-blue));
+      opacity: 0.82;
+      transition: height 0.3s ease, opacity 0.2s;
+      min-height: 2px;
+    }
+
+    .hist-col:hover .hist-fill {
+      opacity: 1;
+    }
+
+    .hist-axis {
+      display: flex;
+      justify-content: space-between;
+      font-family: var(--font-mono);
+      font-size: 0.65rem;
+      color: var(--text-muted);
+    }
+
+    /* ─── Logs Table ─── */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+      border-radius: var(--radius-md);
+      border: 1px solid var(--border-glass);
+      background: rgba(0, 0, 0, 0.18);
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      text-align: left;
+      min-width: 720px;
+    }
+
+    th, td {
+      padding: 12px 16px;
+      font-size: 0.82rem;
+    }
+
+    th {
+      background: rgba(255, 255, 255, 0.04);
+      color: var(--text-secondary);
+      font-size: 0.7rem;
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      border-bottom: 1px solid var(--border-glass);
+    }
+
+    td {
+      border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+      color: var(--text-primary);
+    }
+
+    tbody tr:last-child td {
+      border-bottom: none;
+    }
+
+    tbody tr:hover {
+      background: rgba(255, 255, 255, 0.03);
+    }
+
+    tbody tr.baseline-row td {
+      color: var(--text-secondary);
+      background: rgba(59, 130, 246, 0.04);
+    }
+
+    .cell-pending {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+
+    .clause-badge {
+      display: inline-block;
+      margin-left: 6px;
+      font-size: 0.66rem;
+      padding: 1px 6px;
+      border-radius: 6px;
+      background: rgba(59, 130, 246, 0.14);
+      color: #93c5fd;
+    }
+
+    .status-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-family: var(--font-sans);
+      font-size: 0.72rem;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      border: 1px solid transparent;
+    }
+
+    .status-chip.done {
+      color: #bbf7d0;
+      background: rgba(34, 197, 94, 0.10);
+      border-color: rgba(34, 197, 94, 0.25);
+    }
+
+    .status-chip.active {
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.10);
+      border-color: rgba(245, 158, 11, 0.25);
+    }
+
+    .status-chip.baseline {
+      color: #bfdbfe;
+      background: rgba(59, 130, 246, 0.10);
+      border-color: rgba(59, 130, 246, 0.25);
+    }
+
+    .empty-row td {
+      font-family: var(--font-sans);
+      text-align: center;
+      padding: 28px 16px;
+      color: var(--text-secondary);
+    }
+
+    /* ─── Responsive ─── */
+    @media (max-width: 1100px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .hist-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .breakdown-legend { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+
+    @media (max-width: 680px) {
+      .page-shell { padding: 14px 12px 32px; }
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .hist-grid { grid-template-columns: 1fr; }
+      .breakdown-legend { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <div class="bg-mesh"></div>
+
+  <main class="page-shell">
+    <!-- Top Header -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-icon">📊</div>
+        <div>
+          <h1>Voice AI Prometheus Dashboard</h1>
+          <p>Live M:N Pipeline Telemetry — Silero VAD · ZeroMQ STT · Groq LLM · Edge-TTS</p>
+        </div>
+      </div>
+
+      <div class="topbar-controls">
+        <div id="poll-status" class="poll-pill">
+          <span class="live-dot"></span>
+          <span id="poll-status-text">Live · 500ms</span>
+        </div>
+        <select id="poll-interval" class="select-rate" aria-label="Polling interval">
+          <option value="250">250 ms</option>
+          <option value="500" selected>500 ms</option>
+          <option value="1000">1 s</option>
+          <option value="2000">2 s</option>
+        </select>
+        <button id="toggle-poll-btn" type="button" class="btn">Pause</button>
+        <a href="/metrics/" target="_blank" rel="noopener noreferrer" class="btn">Raw /metrics ↗</a>
+        <a href="/" class="btn btn-primary">← Voice Coach</a>
+      </div>
+    </header>
+
+    <!-- Health Strip -->
+    <section class="health-strip" aria-label="Pipeline health status">
+      <div class="health-badges" id="health-badges">
+        <span class="health-label">Services</span>
+        <span class="svc-pill"><span class="svc-dot"></span>Checking health...</span>
+      </div>
+      <div class="scrape-meta" id="scrape-meta">Last scrape: --:--:--</div>
+    </section>
+
+    <!-- 5 KPI Cards -->
+    <section class="kpi-grid" aria-label="Stage latency summary">
+      <article class="kpi-card" style="--kpi-accent: var(--accent-cyan);">
+        <div class="kpi-top">
+          <span class="kpi-title">VAD Chunking</span>
+          <span class="kpi-tag" id="vad-count">0 frames</span>
+        </div>
+        <div class="kpi-value"><span id="vad-avg">--</span><span class="unit">ms</span></div>
+        <div class="kpi-sub">
+          <span id="vad-p50">p50: --</span>
+          <span id="vad-p95">p95: --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card" style="--kpi-accent: var(--accent-amber);">
+        <div class="kpi-top">
+          <span class="kpi-title">STT Round-Trip</span>
+          <span class="kpi-tag" id="stt-count">0 turns</span>
+        </div>
+        <div class="kpi-value"><span id="stt-avg">--</span><span class="unit">s</span></div>
+        <div class="kpi-sub">
+          <span id="stt-p50">p50: --</span>
+          <span id="stt-p95">p95: --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card" style="--kpi-accent: var(--accent-violet);">
+        <div class="kpi-top">
+          <span class="kpi-title">Groq LLM TTFT</span>
+          <span class="kpi-tag" id="llm-count">0 turns</span>
+        </div>
+        <div class="kpi-value"><span id="llm-avg">--</span><span class="unit">ms</span></div>
+        <div class="kpi-sub">
+          <span id="llm-p50">p50: --</span>
+          <span id="llm-p95">p95: --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card" style="--kpi-accent: var(--accent-blue);">
+        <div class="kpi-top">
+          <span class="kpi-title">Edge-TTS Synthesis</span>
+          <span class="kpi-tag" id="tts-count">0 clauses</span>
+        </div>
+        <div class="kpi-value"><span id="tts-avg">--</span><span class="unit">s</span></div>
+        <div class="kpi-sub">
+          <span id="tts-p50">p50: --</span>
+          <span id="tts-p95">p95: --</span>
+        </div>
+      </article>
+
+      <article class="kpi-card" style="--kpi-accent: var(--accent-green);">
+        <div class="kpi-top">
+          <span class="kpi-title">Composite Turn E2E</span>
+          <span class="kpi-tag" id="ram-usage">RAM --</span>
+        </div>
+        <div class="kpi-value"><span id="e2e-avg">--</span><span class="unit">s</span></div>
+        <div class="kpi-sub">
+          <span id="cpu-usage">CPU: --</span>
+          <span id="turn-counter">Logged: 0</span>
+        </div>
+      </article>
+    </section>
+
+    <!-- Pipeline Stage Breakdown + Histograms -->
+    <section class="panel-card" aria-label="Latency breakdown and histogram distributions">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Pipeline Latency Breakdown &amp; Histogram Buckets</h2>
+          <p class="panel-subtitle">Proportional turn latency split and live Prometheus histogram bucket distributions</p>
+        </div>
+        <span class="panel-subtitle" id="breakdown-total">Total Avg Stage Sum: --</span>
+      </div>
+
+      <div class="breakdown-bar" role="img" aria-label="Pipeline stage latency proportion bar">
+        <div id="seg-vad" class="bar-seg seg-vad" style="width: 0%"></div>
+        <div id="seg-stt" class="bar-seg seg-stt" style="width: 0%"></div>
+        <div id="seg-llm" class="bar-seg seg-llm" style="width: 0%"></div>
+        <div id="seg-tts" class="bar-seg seg-tts" style="width: 0%"></div>
+      </div>
+
+      <div class="breakdown-legend">
+        <div class="legend-item">
+          <div class="legend-left"><span class="legend-swatch seg-vad"></span><span>Silero VAD (frame)</span></div>
+          <span class="legend-val" id="leg-vad">--</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-left"><span class="legend-swatch seg-stt"></span><span>Faster-Whisper STT</span></div>
+          <span class="legend-val" id="leg-stt">--</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-left"><span class="legend-swatch seg-llm"></span><span>Groq LLM TTFT</span></div>
+          <span class="legend-val" id="leg-llm">--</span>
+        </div>
+        <div class="legend-item">
+          <div class="legend-left"><span class="legend-swatch seg-tts"></span><span>Edge-TTS Worker</span></div>
+          <span class="legend-val" id="leg-tts">--</span>
+        </div>
+      </div>
+
+      <div class="hist-grid" id="hist-grid"></div>
+    </section>
+
+    <!-- Live Interaction Log Table -->
+    <section class="panel-card" aria-label="Per-turn interaction logs">
+      <div class="panel-header">
+        <div>
+          <h2 class="panel-title">Interaction Latency Logs</h2>
+          <p class="panel-subtitle">Real-time per-turn breakdown across voice and text interactions</p>
+        </div>
+        <button id="clear-logs-btn" type="button" class="btn">Clear Table</button>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th scope="col">Turn</th>
+              <th scope="col">VAD Avg (ms)</th>
+              <th scope="col">STT Time (s)</th>
+              <th scope="col">LLM TTFT (ms)</th>
+              <th scope="col">TTS Time (s)</th>
+              <th scope="col">Total E2E (s)</th>
+              <th scope="col">Status</th>
+            </tr>
+          </thead>
+          <tbody id="log-body">
+            <tr id="empty-table-row" class="empty-row">
+              <td colspan="7">Waiting for voice or text interactions... Start a session on the Voice Coach to see live turn metrics.</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const METRIC_NAMES = {
+      vad: 'voiceai_vad_processing_seconds',
+      stt: 'voiceai_stt_processing_seconds',
+      llm: 'voiceai_llm_ttft_seconds',
+      tts: 'voiceai_tts_processing_seconds',
+    };
+
+    const HIST_META = [
+      { key: 'vad', title: 'VAD Frame Latency', color: 'var(--accent-cyan)', unitScale: 1000, unit: 'ms' },
+      { key: 'stt', title: 'STT Round-Trip',    color: 'var(--accent-amber)', unitScale: 1,    unit: 's' },
+      { key: 'llm', title: 'LLM TTFT',          color: 'var(--accent-violet)', unitScale: 1000, unit: 'ms' },
+      { key: 'tts', title: 'TTS Synthesis',     color: 'var(--accent-blue)', unitScale: 1,    unit: 's' },
+    ];
+
+    const NUM_PATTERN = '([+-]?\\d+(?:\\.\\d+)?(?:[eE][+-]?\\d+)?)';
+
+    let pollIntervalMs = 500;
+    let pollTimer = null;
+    let isPaused = false;
+    let initialized = false;
+
+    let prev = {
+      vad: { sum: 0, count: 0 },
+      stt: { sum: 0, count: 0 },
+      llm: { sum: 0, count: 0 },
+      tts: { sum: 0, count: 0 },
+    };
+
+    let turnCounter = 0;
+    let activeTurn = null; // { id, vadMs, sttSec, llmMs, ttsSum, ttsClauses, waitingForLlm, hasTts }
+
+    function parseScalarMetric(text, metricName) {
+      const re = new RegExp(`^${metricName}(?:\\{[^}]*\\})?\\s+${NUM_PATTERN}$`, 'm');
+      const m = text.match(re);
+      return m ? parseFloat(m[1]) : null;
+    }
+
+    function parseHistogram(text, metricName) {
+      const sumMatch = text.match(new RegExp(`^${metricName}_sum\\s+${NUM_PATTERN}$`, 'm'));
+      const countMatch = text.match(new RegExp(`^${metricName}_count\\s+${NUM_PATTERN}$`, 'm'));
+      const bucketRe = new RegExp(
+        `^${metricName}_bucket\\{[^}]*le="([^"]+)"[^}]*\\}\\s+${NUM_PATTERN}$`,
+        'gm'
+      );
+
+      const buckets = [];
+      let match;
+      while ((match = bucketRe.exec(text)) !== null) {
+        const leRaw = match[1];
+        const le = leRaw === '+Inf' ? Infinity : parseFloat(leRaw);
+        const count = parseFloat(match[2]);
+        buckets.push({ le, leRaw, count });
+      }
+      buckets.sort((a, b) => a.le - b.le);
+
+      return {
+        sum: sumMatch ? parseFloat(sumMatch[1]) : 0,
+        count: countMatch ? parseFloat(countMatch[1]) : 0,
+        buckets,
+      };
+    }
+
+    function estimateQuantile(buckets, q) {
+      if (!buckets || buckets.length === 0) return null;
+      const total = buckets[buckets.length - 1].count;
+      if (!total || total <= 0) return null;
+
+      const targetRank = q * total;
+      for (let i = 0; i < buckets.length; i++) {
+        const b = buckets[i];
+        if (b.count >= targetRank) {
+          const prevCount = i === 0 ? 0 : buckets[i - 1].count;
+          const prevLe = i === 0 ? 0 : buckets[i - 1].le;
+          if (!Number.isFinite(b.le)) return Number.isFinite(prevLe) ? prevLe : null;
+          if (b.count <= prevCount) return b.le;
+          const frac = (targetRank - prevCount) / (b.count - prevCount);
+          return prevLe + (b.le - prevLe) * frac;
+        }
+      }
+      return null;
+    }
+
+    function formatValue(val, decimals) {
+      if (val === null || val === undefined || Number.isNaN(val)) return '--';
+      return val.toFixed(decimals);
+    }
+
+    function updateKpis(metrics, rawText) {
+      const vadAvg = metrics.vad.count > 0 ? (metrics.vad.sum / metrics.vad.count) * 1000 : null;
+      const sttAvg = metrics.stt.count > 0 ? (metrics.stt.sum / metrics.stt.count) : null;
+      const llmAvg = metrics.llm.count > 0 ? (metrics.llm.sum / metrics.llm.count) * 1000 : null;
+      const ttsAvg = metrics.tts.count > 0 ? (metrics.tts.sum / metrics.tts.count) : null;
+
+      const vadP50 = estimateQuantile(metrics.vad.buckets, 0.5);
+      const vadP95 = estimateQuantile(metrics.vad.buckets, 0.95);
+      const sttP50 = estimateQuantile(metrics.stt.buckets, 0.5);
+      const sttP95 = estimateQuantile(metrics.stt.buckets, 0.95);
+      const llmP50 = estimateQuantile(metrics.llm.buckets, 0.5);
+      const llmP95 = estimateQuantile(metrics.llm.buckets, 0.95);
+      const ttsP50 = estimateQuantile(metrics.tts.buckets, 0.5);
+      const ttsP95 = estimateQuantile(metrics.tts.buckets, 0.95);
+
+      document.getElementById('vad-avg').textContent = formatValue(vadAvg, 1);
+      document.getElementById('vad-count').textContent = `${Math.round(metrics.vad.count)} frames`;
+      document.getElementById('vad-p50').textContent = `p50: ${vadP50 !== null ? (vadP50 * 1000).toFixed(1) + 'ms' : '--'}`;
+      document.getElementById('vad-p95').textContent = `p95: ${vadP95 !== null ? (vadP95 * 1000).toFixed(1) + 'ms' : '--'}`;
+
+      document.getElementById('stt-avg').textContent = formatValue(sttAvg, 2);
+      document.getElementById('stt-count').textContent = `${Math.round(metrics.stt.count)} turns`;
+      document.getElementById('stt-p50').textContent = `p50: ${sttP50 !== null ? sttP50.toFixed(2) + 's' : '--'}`;
+      document.getElementById('stt-p95').textContent = `p95: ${sttP95 !== null ? sttP95.toFixed(2) + 's' : '--'}`;
+
+      document.getElementById('llm-avg').textContent = formatValue(llmAvg, 0);
+      document.getElementById('llm-count').textContent = `${Math.round(metrics.llm.count)} turns`;
+      document.getElementById('llm-p50').textContent = `p50: ${llmP50 !== null ? (llmP50 * 1000).toFixed(0) + 'ms' : '--'}`;
+      document.getElementById('llm-p95').textContent = `p95: ${llmP95 !== null ? (llmP95 * 1000).toFixed(0) + 'ms' : '--'}`;
+
+      document.getElementById('tts-avg').textContent = formatValue(ttsAvg, 2);
+      document.getElementById('tts-count').textContent = `${Math.round(metrics.tts.count)} clauses`;
+      document.getElementById('tts-p50').textContent = `p50: ${ttsP50 !== null ? ttsP50.toFixed(2) + 's' : '--'}`;
+      document.getElementById('tts-p95').textContent = `p95: ${ttsP95 !== null ? ttsP95.toFixed(2) + 's' : '--'}`;
+
+      // Composite E2E stage sum (in seconds)
+      const vadSec = vadAvg !== null ? vadAvg / 1000 : 0;
+      const sttSec = sttAvg || 0;
+      const llmSec = llmAvg !== null ? llmAvg / 1000 : 0;
+      const ttsSec = ttsAvg || 0;
+      const hasAny = (sttSec + llmSec + ttsSec + vadSec) > 0;
+      const totalSec = sttSec + llmSec + ttsSec + vadSec;
+
+      document.getElementById('e2e-avg').textContent = hasAny ? totalSec.toFixed(2) : '--';
+      document.getElementById('turn-counter').textContent = `Logged: ${turnCounter}`;
+
+      const rssBytes = parseScalarMetric(rawText, 'process_resident_memory_bytes');
+      const cpuSec = parseScalarMetric(rawText, 'process_cpu_seconds_total');
+      document.getElementById('ram-usage').textContent = rssBytes !== null
+        ? `RAM ${(rssBytes / (1024 * 1024)).toFixed(0)}MB`
+        : 'RAM --';
+      document.getElementById('cpu-usage').textContent = cpuSec !== null
+        ? `CPU: ${cpuSec.toFixed(1)}s`
+        : 'CPU: --';
+
+      // Breakdown bar & legend
+      document.getElementById('breakdown-total').textContent = hasAny
+        ? `Total Avg Stage Sum: ${totalSec.toFixed(2)}s`
+        : 'Total Avg Stage Sum: --';
+
+      if (hasAny && totalSec > 0) {
+        const pct = (v) => ((v / totalSec) * 100).toFixed(2) + '%';
+        document.getElementById('seg-vad').style.width = pct(vadSec);
+        document.getElementById('seg-stt').style.width = pct(sttSec);
+        document.getElementById('seg-llm').style.width = pct(llmSec);
+        document.getElementById('seg-tts').style.width = pct(ttsSec);
+
+        document.getElementById('leg-vad').textContent = vadAvg !== null ? `${vadAvg.toFixed(1)} ms (${((vadSec / totalSec) * 100).toFixed(1)}%)` : '--';
+        document.getElementById('leg-stt').textContent = sttAvg !== null ? `${sttAvg.toFixed(2)} s (${((sttSec / totalSec) * 100).toFixed(1)}%)` : '--';
+        document.getElementById('leg-llm').textContent = llmAvg !== null ? `${llmAvg.toFixed(0)} ms (${((llmSec / totalSec) * 100).toFixed(1)}%)` : '--';
+        document.getElementById('leg-tts').textContent = ttsAvg !== null ? `${ttsAvg.toFixed(2)} s (${((ttsSec / totalSec) * 100).toFixed(1)}%)` : '--';
+      }
+    }
+
+    function renderHistograms(metrics) {
+      const grid = document.getElementById('hist-grid');
+      grid.innerHTML = '';
+
+      for (const meta of HIST_META) {
+        const hist = metrics[meta.key];
+        const card = document.createElement('div');
+        card.className = 'hist-card';
+
+        const deltas = [];
+        let prevCount = 0;
+        for (let i = 0; i < hist.buckets.length; i++) {
+          const b = hist.buckets[i];
+          const delta = Math.max(0, b.count - prevCount);
+          prevCount = b.count;
+          // Show non-empty buckets or keep first 10 finite buckets compact
+          deltas.push({ le: b.le, leRaw: b.leRaw, count: delta });
+        }
+
+        // Keep buckets up to last non-zero (plus one trailing), or first 8 finite buckets
+        let lastActiveIdx = deltas.reduce((acc, d, idx) => (d.count > 0 ? idx : acc), -1);
+        const sliced = lastActiveIdx >= 0
+          ? deltas.slice(0, Math.min(deltas.length, Math.max(8, lastActiveIdx + 2)))
+          : deltas.slice(0, 8);
+
+        const maxBucket = Math.max(1, ...sliced.map((d) => d.count));
+
+        const head = document.createElement('div');
+        head.className = 'hist-head';
+        head.innerHTML = `
+          <span class="hist-name">${meta.title}</span>
+          <span class="hist-total">${Math.round(hist.count)} obs</span>
+        `;
+
+        const bars = document.createElement('div');
+        bars.className = 'hist-bars';
+
+        for (const bucket of sliced) {
+          const col = document.createElement('div');
+          col.className = 'hist-col';
+          const label = Number.isFinite(bucket.le)
+            ? `≤ ${(bucket.le * meta.unitScale).toFixed(meta.unit === 'ms' ? 1 : 2)} ${meta.unit}`
+            : '+Inf';
+          col.title = `${label}: ${Math.round(bucket.count)} observations`;
+
+          const fill = document.createElement('div');
+          fill.className = 'hist-fill';
+          fill.style.setProperty('--hist-color', meta.color);
+          const pct = hist.count > 0 ? Math.max(bucket.count > 0 ? 8 : 3, (bucket.count / maxBucket) * 100) : 4;
+          fill.style.height = `${pct}%`;
+
+          col.appendChild(fill);
+          bars.appendChild(col);
+        }
+
+        const firstLabel = sliced[0] && Number.isFinite(sliced[0].le)
+          ? `${(sliced[0].le * meta.unitScale).toFixed(meta.unit === 'ms' ? 0 : 2)}${meta.unit}`
+          : '0';
+        const lastFinite = [...sliced].reverse().find((b) => Number.isFinite(b.le));
+        const lastLabel = lastFinite
+          ? `${(lastFinite.le * meta.unitScale).toFixed(meta.unit === 'ms' ? 0 : 2)}${meta.unit}+`
+          : '+Inf';
+
+        const axis = document.createElement('div');
+        axis.className = 'hist-axis';
+        axis.innerHTML = `<span>${firstLabel}</span><span>bucket count</span><span>${lastLabel}</span>`;
+
+        card.appendChild(head);
+        card.appendChild(bars);
+        card.appendChild(axis);
+        grid.appendChild(card);
+      }
+    }
+
+    function removeEmptyRow() {
+      const empty = document.getElementById('empty-table-row');
+      if (empty) empty.remove();
+    }
+
+    function renderTurnRow(turn, prepend = true) {
+      removeEmptyRow();
+      const tbody = document.getElementById('log-body');
+      let tr = document.getElementById(`turn-row-${turn.id}`);
+      if (!tr) {
+        tr = document.createElement('tr');
+        tr.id = `turn-row-${turn.id}`;
+        if (prepend && tbody.firstChild) {
+          tbody.insertBefore(tr, tbody.firstChild);
+        } else {
+          tbody.appendChild(tr);
+        }
+      }
+
+      const vadText = turn.vadMs !== null
+        ? turn.vadMs.toFixed(1)
+        : '<span class="cell-pending">text input</span>';
+      const sttText = turn.sttSec !== null
+        ? turn.sttSec.toFixed(2)
+        : '<span class="cell-pending">—</span>';
+      const llmText = turn.llmMs !== null
+        ? turn.llmMs.toFixed(0)
+        : '<span class="cell-pending">waiting...</span>';
+      const ttsText = turn.ttsClauses > 0
+        ? `${turn.ttsSum.toFixed(2)}<span class="clause-badge">${turn.ttsClauses} ${turn.ttsClauses === 1 ? 'clause' : 'clauses'}</span>`
+        : '<span class="cell-pending">waiting...</span>';
+
+      const e2eVal = (turn.sttSec || 0) + (turn.llmMs ? turn.llmMs / 1000 : 0) + (turn.ttsClauses > 0 ? turn.ttsSum : 0);
+      const e2eText = e2eVal > 0 ? e2eVal.toFixed(2) : '<span class="cell-pending">--</span>';
+
+      const statusLabel = turn.ttsClauses > 0
+        ? '<span class="status-chip done">Completed</span>'
+        : turn.llmMs !== null
+          ? '<span class="status-chip active">Synthesizing...</span>'
+          : '<span class="status-chip active">Thinking...</span>';
+
+      tr.innerHTML = `
+        <td>#${turn.id}</td>
+        <td>${vadText}</td>
+        <td>${sttText}</td>
+        <td>${llmText}</td>
+        <td>${ttsText}</td>
+        <td>${e2eText}</td>
+        <td>${statusLabel}</td>
+      `;
+    }
+
+    function insertHistoricalBaseline(metrics) {
+      const totalTurns = Math.max(Math.round(metrics.stt.count), Math.round(metrics.llm.count));
+      if (totalTurns <= 0) return;
+
+      removeEmptyRow();
+      const tbody = document.getElementById('log-body');
+      if (document.getElementById('historical-baseline-row')) return;
+
+      const vadMs = metrics.vad.count > 0 ? ((metrics.vad.sum / metrics.vad.count) * 1000).toFixed(1) : '--';
+      const sttS = metrics.stt.count > 0 ? (metrics.stt.sum / metrics.stt.count).toFixed(2) : '--';
+      const llmMs = metrics.llm.count > 0 ? ((metrics.llm.sum / metrics.llm.count) * 1000).toFixed(0) : '--';
+      const ttsS = metrics.tts.count > 0 ? (metrics.tts.sum / metrics.tts.count).toFixed(2) : '--';
+      const e2e = (
+        (metrics.stt.count > 0 ? metrics.stt.sum / metrics.stt.count : 0) +
+        (metrics.llm.count > 0 ? metrics.llm.sum / metrics.llm.count : 0) +
+        (metrics.tts.count > 0 ? metrics.tts.sum / metrics.tts.count : 0)
+      ).toFixed(2);
+
+      const tr = document.createElement('tr');
+      tr.id = 'historical-baseline-row';
+      tr.className = 'baseline-row';
+      tr.innerHTML = `
+        <td>Baseline (${totalTurns})</td>
+        <td>${vadMs}</td>
+        <td>${sttS}</td>
+        <td>${llmMs}</td>
+        <td>${ttsS}<span class="clause-badge">${Math.round(metrics.tts.count)} total</span></td>
+        <td>${e2e}</td>
+        <td><span class="status-chip baseline">Historical Avg</span></td>
+      `;
+      tbody.appendChild(tr);
+    }
+
+    function processTurnDeltas(metrics) {
+      if (!initialized) {
+        prev = {
+          vad: { sum: metrics.vad.sum, count: metrics.vad.count },
+          stt: { sum: metrics.stt.sum, count: metrics.stt.count },
+          llm: { sum: metrics.llm.sum, count: metrics.llm.count },
+          tts: { sum: metrics.tts.sum, count: metrics.tts.count },
+        };
+        initialized = true;
+        insertHistoricalBaseline(metrics);
+        return;
+      }
+
+      // 1. Voice turn started (STT completed)
+      if (metrics.stt.count > prev.stt.count) {
+        const sttDeltaSum = metrics.stt.sum - prev.stt.sum;
+        const sttDeltaCount = metrics.stt.count - prev.stt.count;
+
+        let vadMs = 0.0;
+        if (metrics.vad.count > prev.vad.count) {
+          vadMs = ((metrics.vad.sum - prev.vad.sum) / (metrics.vad.count - prev.vad.count)) * 1000;
+        }
+
+        turnCounter += 1;
+        activeTurn = {
+          id: turnCounter,
+          vadMs,
+          sttSec: sttDeltaSum / sttDeltaCount,
+          llmMs: null,
+          ttsSum: 0,
+          ttsClauses: 0,
+          waitingForLlm: true,
+        };
+        renderTurnRow(activeTurn, true);
+
+        prev.stt = { sum: metrics.stt.sum, count: metrics.stt.count };
+        prev.vad = { sum: metrics.vad.sum, count: metrics.vad.count };
+      }
+
+      // 2. LLM TTFT recorded (either for active voice turn, or a fresh text prompt turn)
+      if (metrics.llm.count > prev.llm.count) {
+        const llmDeltaSum = metrics.llm.sum - prev.llm.sum;
+        const llmDeltaCount = metrics.llm.count - prev.llm.count;
+        const llmMs = (llmDeltaSum / llmDeltaCount) * 1000;
+
+        if (!activeTurn || !activeTurn.waitingForLlm) {
+          turnCounter += 1;
+          activeTurn = {
+            id: turnCounter,
+            vadMs: null,
+            sttSec: null,
+            llmMs,
+            ttsSum: 0,
+            ttsClauses: 0,
+            waitingForLlm: false,
+          };
+        } else {
+          activeTurn.llmMs = llmMs;
+          activeTurn.waitingForLlm = false;
+        }
+        renderTurnRow(activeTurn, true);
+        prev.llm = { sum: metrics.llm.sum, count: metrics.llm.count };
+      }
+
+      // 3. TTS synthesis clause(s) recorded — accumulate across clauses in the same turn
+      if (metrics.tts.count > prev.tts.count) {
+        const ttsDeltaSum = metrics.tts.sum - prev.tts.sum;
+        const ttsDeltaCount = metrics.tts.count - prev.tts.count;
+
+        if (!activeTurn) {
+          turnCounter += 1;
+          activeTurn = {
+            id: turnCounter,
+            vadMs: null,
+            sttSec: null,
+            llmMs: null,
+            ttsSum: 0,
+            ttsClauses: 0,
+            waitingForLlm: false,
+          };
+        }
+
+        activeTurn.ttsSum += ttsDeltaSum;
+        activeTurn.ttsClauses += Math.round(ttsDeltaCount);
+        renderTurnRow(activeTurn, true);
+        prev.tts = { sum: metrics.tts.sum, count: metrics.tts.count };
+      }
+    }
+
+    async function pollHealth() {
+      try {
+        const res = await fetch('/api/health', { cache: 'no-store' });
+        if (!res.ok) throw new Error('Health HTTP error');
+        const h = await res.json();
+
+        const badges = [
+          { label: 'Gateway', state: h.gateway === 'ok' ? 'ok' : 'down' },
+          { label: 'Silero VAD', state: h.vad_loaded ? 'ok' : 'warn' },
+          { label: 'STT Worker', state: h.stt_worker ? 'ok' : 'down' },
+          { label: 'TTS Worker', state: h.tts_worker ? 'ok' : 'down' },
+          {
+            label: h.groq_mode === 'dummy' ? 'LLM (Mock)' : 'Groq LLM',
+            state: h.groq_configured ? 'ok' : h.groq_mode === 'dummy' ? 'warn' : 'down',
+          },
+        ];
+
+        const container = document.getElementById('health-badges');
+        container.innerHTML = '<span class="health-label">Services</span>' +
+          badges.map((b) => `<span class="svc-pill ${b.state}"><span class="svc-dot"></span>${b.label}</span>`).join('');
+      } catch {
+        const container = document.getElementById('health-badges');
+        container.innerHTML = '<span class="health-label">Services</span><span class="svc-pill down"><span class="svc-dot"></span>Gateway unreachable</span>';
+      }
+    }
+
+    async function pollMetrics() {
+      if (isPaused) return;
+
+      const pollPill = document.getElementById('poll-status');
+      const pollText = document.getElementById('poll-status-text');
+
+      try {
+        const response = await fetch('/metrics/', { cache: 'no-store' });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const text = await response.text();
+
+        const metrics = {
+          vad: parseHistogram(text, METRIC_NAMES.vad),
+          stt: parseHistogram(text, METRIC_NAMES.stt),
+          llm: parseHistogram(text, METRIC_NAMES.llm),
+          tts: parseHistogram(text, METRIC_NAMES.tts),
+        };
+
+        processTurnDeltas(metrics);
+        updateKpis(metrics, text);
+        renderHistograms(metrics);
+
+        pollPill.className = 'poll-pill';
+        pollText.textContent = `Live · ${pollIntervalMs >= 1000 ? (pollIntervalMs / 1000) + 's' : pollIntervalMs + 'ms'}`;
+        document.getElementById('scrape-meta').textContent = `Last scrape: ${new Date().toLocaleTimeString()}`;
+      } catch (err) {
+        pollPill.className = 'poll-pill error';
+        pollText.textContent = 'Scrape error';
+      }
+    }
+
+    function restartPolling() {
+      if (pollTimer) clearInterval(pollTimer);
+      pollTimer = setInterval(pollMetrics, pollIntervalMs);
+    }
+
+    document.getElementById('poll-interval').addEventListener('change', (e) => {
+      pollIntervalMs = parseInt(e.target.value, 10) || 500;
+      restartPolling();
+      if (!isPaused) pollMetrics();
+    });
+
+    document.getElementById('toggle-poll-btn').addEventListener('click', () => {
+      isPaused = !isPaused;
+      const btn = document.getElementById('toggle-poll-btn');
+      const pill = document.getElementById('poll-status');
+      const text = document.getElementById('poll-status-text');
+      if (isPaused) {
+        btn.textContent = 'Resume';
+        pill.className = 'poll-pill paused';
+        text.textContent = 'Paused';
+      } else {
+        btn.textContent = 'Pause';
+        pollMetrics();
+      }
+    });
+
+    document.getElementById('clear-logs-btn').addEventListener('click', () => {
+      const tbody = document.getElementById('log-body');
+      tbody.innerHTML = '<tr id="empty-table-row" class="empty-row"><td colspan="7">Log view cleared. Waiting for new interactions...</td></tr>';
+      activeTurn = null;
+    });
+
+    // Initial load + intervals
+    pollHealth();
+    pollMetrics();
+    setInterval(pollHealth, 5000);
+    restartPolling();
+  </script>
+</body>
+</html>

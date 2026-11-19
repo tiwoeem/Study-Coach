@@ -1,10 +1,14 @@
 import argparse
 import asyncio
+import os
+
+# Avoid stale ~/.cache/huggingface/token causing 401 errors on public Whisper repos
+os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
+
 import zmq
 import zmq.asyncio
 import numpy as np
 from faster_whisper import WhisperModel
-import os
 
 # ──────────────────────────────────────────────────
 # STT Model Selection
@@ -47,7 +51,26 @@ def get_model(model_name: str, device: str, precision: str, num_workers: int) ->
         model_name = "distil-large-v3"
 
     print(f"Loading model '{model_name}' (device={device}, precision={precision}, workers={num_workers})...")
-    model = WhisperModel(model_name, device=device, compute_type=precision, num_workers=num_workers)
+    try:
+        model = WhisperModel(model_name, device=device, compute_type=precision, num_workers=num_workers, local_files_only=True)
+    except Exception:
+        try:
+            model = WhisperModel(model_name, device=device, compute_type=precision, num_workers=num_workers)
+        except Exception as download_err:
+            print(f"WARNING: Could not load '{model_name}' ({download_err}); trying cached local fallback...")
+            model = None
+            for fallback in ("small.en", "tiny.en", "distil-large-v3"):
+                if fallback == model_name:
+                    continue
+                try:
+                    model = WhisperModel(fallback, device=device, compute_type=precision, num_workers=num_workers, local_files_only=True)
+                    print(f"  ✓ Using local fallback model '{fallback}' for '{model_name}'.")
+                    break
+                except Exception:
+                    continue
+            if model is None:
+                raise
+
     model_cache[model_name] = model
     print(f"  ✓ '{model_name}' loaded and cached. ({len(model_cache)} model(s) in cache)")
     return model

@@ -10,6 +10,10 @@ __pycache__/
 *.log
 *.pcm
 *.wav
+logs/
+
+# Personal/Auxiliary Subprojects
+screen-time/
 
 # IDEs and OS
 .vscode/

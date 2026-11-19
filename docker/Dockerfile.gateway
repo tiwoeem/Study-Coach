@@ -16,13 +16,13 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y gcc g++ libzmq3-dev
 
 # Install Python dependencies
-COPY requirements.gateway.txt .
+COPY docker/requirements.gateway.txt ./requirements.gateway.txt
 RUN pip install -r requirements.gateway.txt
 RUN pip install torch torchaudio --index-url https://download.pytorch.org/whl/cpu
 
 # Copy backend code and the built frontend from Stage 1
-COPY gateway_service.py .
-COPY dashboard.html .
+COPY backend/gateway_service.py .
+COPY backend/dashboard.html .
 COPY --from=build /build/dist ./frontend_dist/
 
 EXPOSE 8000

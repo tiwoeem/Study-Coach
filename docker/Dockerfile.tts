@@ -5,11 +5,11 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y gcc g++ libzmq3-dev
 
 # Install Python dependencies
-COPY requirements.tts.txt .
+COPY docker/requirements.tts.txt ./requirements.tts.txt
 RUN pip install -r requirements.tts.txt
 
 # Copy application code
-COPY tts_worker.py .
+COPY backend/tts_worker.py .
 
 EXPOSE 5556
 CMD ["python", "tts_worker.py"]

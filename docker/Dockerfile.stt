@@ -5,11 +5,11 @@ WORKDIR /app
 RUN apt-get update && apt-get install -y gcc g++ libzmq3-dev
 
 # Install Python dependencies
-COPY requirements.stt.txt .
+COPY docker/requirements.stt.txt ./requirements.stt.txt
 RUN pip install -r requirements.stt.txt
 
 # Copy application code
-COPY stt_worker.py .
+COPY backend/stt_worker.py .
 
 EXPOSE 5555
 CMD ["python", "stt_worker.py", "--port", "5555", "--workers", "4"]
