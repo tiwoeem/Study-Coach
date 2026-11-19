@@ -9,7 +9,7 @@ An ultra-low-latency, concurrent **Speech-to-Speech AI Study Coach** built on a 
 ## Key Highlights
 
 - **M:N Worker Decoupling (ZeroMQ `REQ`/`ROUTER`)**: Lightweight FastAPI WebSocket connections are decoupled from heavy ML inference. `stt_worker.py` batches `faster-whisper` transcription across concurrent clients and keeps loaded models warm in memory (`model_cache`) across disconnects.
-- **Per-Connection Silero VAD**: Each WebSocket gets an isolated `copy.deepcopy(vad_model)` state machine so thousands of concurrent streams never corrupt shared LSTM states, while sharing a single base model in RAM.
+- **Per-Connection Silero VAD Isolation**: The gateway loads Silero VAD (~2.08 MB) once from disk at startup and clones an isolated instance (`copy.deepcopy(vad_model)`) along with a per-connection chunking state machine for each WebSocket so concurrent streams never corrupt each other's in-place recurrent `_state`/`_context` tensors (freed automatically when the client disconnects).
 - **Real-Time Clause Streaming**: Tokens stream from Groq (`openai/gpt-oss-20b` by default) to both the browser chat transcript (`ai_delta`) and the `edge-tts` worker clause-by-clause on sentence punctuation, cutting time-to-first-audio.
 - **WebAudio React 19 UI**: Hardware-native `AudioContext` capture downsampled to 16 kHz PCM, coalesced 24 kHz TTS playback, live canvas waveform visualizer, mic mute toggle, starter prompts, and inline text-prompt fallback.
 - **Prometheus Observability Dashboard (`/dashboard`)**: Dark glassmorphism telemetry UI displaying `p50`/`p95` latency quantiles, stage latency breakdown, live histogram bucket distributions, gateway RAM/CPU, and per-turn interaction logs.
@@ -71,10 +71,10 @@ Browser (React + WebAudio)
    │  16kHz PCM audio chunks (or JSON user_text) over WebSocket (/ws/audio)
    ▼
 FastAPI Gateway (backend/gateway_service.py :8000)
-   ├──► Silero VAD (per-connection state copy) ──► emits vad_triggered
+   ├──► Silero VAD (per-connection deepcopy + chunking state machine) ──► emits vad_triggered
    │       │
    │       ▼ ZeroMQ REQ -> ROUTER (tcp://localhost:5555)
-   ├──► STT Worker (backend/stt_worker.py) ──► Faster-Whisper (warm model_cache)
+   ├──► STT Worker (backend/stt_worker.py) ──► Faster-Whisper (shared warm model_cache)
    │       │
    │       ▼
    ├──► Groq LLM Streaming (openai/gpt-oss-20b) ──► streams ai_delta tokens
@@ -85,6 +85,11 @@ FastAPI Gateway (backend/gateway_service.py :8000)
    │       ▼ binary PCM frames + tts_done
    └──► Browser Speaker Playback & Prometheus /metrics/
 ```
+
+### Model Lifecycle & Memory Behavior
+
+- **Silero VAD ([backend/gateway_service.py](backend/gateway_service.py))**: The base TorchScript model (~2.08 MB) is loaded once at gateway startup into `vad_model`. Because Silero's TorchScript `forward()` mutates `_state` and `_context` in place on the model instance, each WebSocket connection creates its own `copy.deepcopy(vad_model)` (~2.08 MB) plus local chunking counters (`is_speaking`, `silence_frames`, `speech_frames`). When the client disconnects, the per-connection copy is garbage-collected while the master `vad_model` stays in RAM.
+- **Faster-Whisper STT ([backend/stt_worker.py](backend/stt_worker.py))**: Runs in a separate ZeroMQ `ROUTER` worker process. Heavy Whisper models (`small.en`, `distil-large-v3`, etc.) are loaded on demand into a shared process-wide `model_cache` dictionary and are **never** duplicated per WebSocket connection or unloaded when clients disconnect.
 
 ---
 
