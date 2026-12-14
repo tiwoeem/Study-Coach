@@ -8,6 +8,7 @@ faster-whisper
 kokoro-onnx
 soundfile
 groq
+httpx
 miniaudio
 pyzmq
 redis

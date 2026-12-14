@@ -696,7 +696,7 @@
         <div class="brand-icon">📊</div>
         <div>
           <h1>Voice AI Prometheus Dashboard</h1>
-          <p>Live M:N Pipeline Telemetry — Shared Silero ONNX VAD · CurveZMQ DEALER/ROUTER STT · Groq LLM · Kokoro-82M Local TTS</p>
+          <p>Live M:N Pipeline Telemetry — Shared Silero ONNX VAD · CurveZMQ DEALER/ROUTER STT · Cloud/Local LLM · Kokoro-82M Local TTS</p>
         </div>
       </div>
 
@@ -754,7 +754,7 @@
 
       <article class="kpi-card" style="--kpi-accent: var(--accent-violet);">
         <div class="kpi-top">
-          <span class="kpi-title">Groq LLM TTFT</span>
+          <span class="kpi-title">LLM TTFT</span>
           <span class="kpi-tag" id="llm-count">0 turns</span>
         </div>
         <div class="kpi-value"><span id="llm-avg">--</span><span class="unit">ms</span></div>
@@ -816,7 +816,7 @@
           <span class="legend-val" id="leg-stt">--</span>
         </div>
         <div class="legend-item">
-          <div class="legend-left"><span class="legend-swatch seg-llm"></span><span>Groq LLM TTFT</span></div>
+          <div class="legend-left"><span class="legend-swatch seg-llm"></span><span>LLM TTFT</span></div>
           <span class="legend-val" id="leg-llm">--</span>
         </div>
         <div class="legend-item">
@@ -1283,8 +1283,18 @@
           { label: 'STT Worker', state: h.stt_worker ? 'ok' : 'down' },
           { label: 'TTS Worker', state: h.tts_worker ? 'ok' : 'down' },
           {
-            label: h.groq_mode === 'dummy' ? 'LLM (Mock)' : 'Groq LLM',
-            state: h.groq_configured ? 'ok' : h.groq_mode === 'dummy' ? 'warn' : 'down',
+            label:
+              h.llm_mode === 'dummy' || h.groq_mode === 'dummy'
+                ? 'LLM (Mock)'
+                : h.llm_provider === 'local'
+                  ? `Local LLM (${h.llm_model || 'ollama'})`
+                  : 'Groq LLM',
+            state:
+              h.llm_configured || h.groq_configured
+                ? (h.llm_provider === 'local' && h.llm_model_available === false ? 'warn' : 'ok')
+                : (h.llm_mode === 'dummy' || h.groq_mode === 'dummy')
+                  ? 'warn'
+                  : 'down',
           },
           { label: `Coord: ${h.coordination_backend || 'sqlite'}`, state: 'ok' },
         ];

@@ -4,6 +4,7 @@ websockets
 numpy
 onnxruntime
 groq
+httpx
 pyzmq
 redis
 prometheus-client

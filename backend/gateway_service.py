@@ -26,7 +26,6 @@ import zmq
 import zmq.asyncio
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
-from groq import AsyncGroq
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, make_asgi_app, multiprocess
 from pydantic import BaseModel
 
@@ -35,6 +34,7 @@ try:
     from backend import auth as auth_mod
     from backend import vad_engine
     from backend import zmq_security
+    from backend.llm_client import LlmClient
     from backend.text_chunker import ClauseChunker
     from backend.zmq_client import ZmqDealerMultiplexer
 except ImportError:
@@ -42,6 +42,7 @@ except ImportError:
     import auth as auth_mod
     import vad_engine
     import zmq_security
+    from llm_client import LlmClient
     from text_chunker import ClauseChunker
     from zmq_client import ZmqDealerMultiplexer
 
@@ -76,6 +77,7 @@ def _load_dotenv() -> None:
 
 _load_dotenv()
 
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "cloud")
 GROQ_API_KEY = os.getenv("GROQ_API_KEY", "")
 GROQ_MODEL = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
 STT_WORKER_ADDR = os.getenv("STT_WORKER_ADDR", "tcp://localhost:5555")
@@ -125,7 +127,7 @@ COACH_PROMPTS: Dict[str, str] = {
 }
 
 vad_singleton: Optional[vad_engine.SileroOnnxEngine] = None
-groq_client: Optional[AsyncGroq] = None
+llm_client: Optional[LlmClient] = None
 zmq_context: Optional[zmq.asyncio.Context] = None
 stt_multiplexer: Optional[ZmqDealerMultiplexer] = None
 tts_multiplexer: Optional[ZmqDealerMultiplexer] = None
@@ -203,10 +205,7 @@ backpressure_events_metric = Counter(
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    global vad_singleton, groq_client, zmq_context, stt_multiplexer, tts_multiplexer, auth_manager
-
-    if not GROQ_API_KEY:
-        print("WARNING: GROQ_API_KEY is not set.")
+    global vad_singleton, llm_client, zmq_context, stt_multiplexer, tts_multiplexer, auth_manager
 
     print("Initializing SQLite / Redis Auth & Conversation Store...")
     auth_manager = auth_mod.AuthManager()
@@ -214,11 +213,17 @@ async def lifespan(_app: FastAPI):
     print("Loading shared stateless Silero VAD (ONNX Runtime, no PyTorch)...")
     vad_singleton = vad_engine.SileroOnnxEngine()
 
-    if GROQ_API_KEY and GROQ_API_KEY != "dummy":
-        groq_client = AsyncGroq(api_key=GROQ_API_KEY)
+    llm_client = LlmClient()
+    if llm_client.provider == "local":
+        print(
+            f"LLM provider: local ({llm_client.local_wire_format}) model={llm_client.local_model} endpoint={llm_client.local_endpoint}"
+        )
+    elif llm_client.is_dummy:
+        print("LLM client running in fallback/dummy mode.")
+    elif not llm_client.groq_api_key:
+        print("WARNING: GROQ_API_KEY is not set.")
     else:
-        groq_client = None
-        print("Groq client running in fallback/dummy mode.")
+        print(f"LLM provider: cloud (groq) model={llm_client.groq_model}")
 
     print("Initializing multi-endpoint CurveZMQ DEALER multiplexers...")
     zmq_security.load_client_keys()
@@ -233,6 +238,8 @@ async def lifespan(_app: FastAPI):
         yield
     finally:
         print("Shutting down Gateway resources...")
+        if llm_client:
+            await llm_client.close()
         if stt_multiplexer:
             await stt_multiplexer.close()
         if tts_multiplexer:
@@ -753,24 +760,25 @@ async def delete_coach(coach_id: str, request: Request):
 @app.get("/api/health")
 async def get_health():
     assert auth_manager is not None
-    stt_ping, tts_ping = await asyncio.gather(
+    stt_ping, tts_ping, llm_health = await asyncio.gather(
         stt_multiplexer.ping_all(timeout_ms=800) if stt_multiplexer else asyncio.sleep(0, result={"healthy": False, "endpoints": []}),
         tts_multiplexer.ping_all(timeout_ms=800) if tts_multiplexer else asyncio.sleep(0, result={"healthy": False, "endpoints": []}),
+        llm_client.check_health() if llm_client else asyncio.sleep(0, result={"provider": "cloud", "mode": "missing", "model": GROQ_MODEL, "configured": False, "model_available": False, "endpoint": "groq"}),
     )
-    if GROQ_API_KEY == "dummy":
-        groq_mode = "dummy"
-    elif GROQ_API_KEY:
-        groq_mode = "live"
-    else:
-        groq_mode = "missing"
     return {
         "gateway": "ok",
         "vad_loaded": vad_singleton is not None,
         "vad_engine": "silero-onnx-shared",
         "vad_state_bytes_per_conn": 1280,
-        "groq_configured": groq_mode == "live",
-        "groq_mode": groq_mode,
-        "groq_model": GROQ_MODEL,
+        "llm_provider": llm_health["provider"],
+        "llm_mode": llm_health["mode"],
+        "llm_model": llm_health["model"],
+        "llm_configured": llm_health["configured"],
+        "llm_model_available": llm_health["model_available"],
+        "llm_endpoint": llm_health["endpoint"],
+        "groq_configured": llm_health["configured"],
+        "groq_mode": llm_health["mode"],
+        "groq_model": llm_health["model"],
         "stt_worker": bool(stt_ping["healthy"]),
         "tts_worker": bool(tts_ping["healthy"]),
         "stt_endpoints": len(stt_ping["endpoints"]),
@@ -888,25 +896,9 @@ def _authenticate_websocket(websocket: WebSocket) -> Optional[auth_mod.AuthUser]
 
 
 async def _stream_llm_tokens(system_prompt: str, messages: List[Dict[str, str]]):
-    if GROQ_API_KEY == "dummy" or not groq_client:
-        simulated_text = (
-            " Hello, this is a simulated local voice response for load and latency verification."
-            if GROQ_API_KEY == "dummy"
-            else " Groq API key is not configured on the server. Please add it to your environment file."
-        )
-        yield simulated_text
-        await asyncio.sleep(0.02)
-        return
-
-    stream = await groq_client.chat.completions.create(
-        model=GROQ_MODEL,
-        messages=[{"role": "system", "content": system_prompt}, *messages],
-        stream=True,
-    )
-    async for chunk in stream:
-        token = chunk.choices[0].delta.content
-        if token:
-            yield token
+    assert llm_client is not None
+    async for token in llm_client.stream_tokens(system_prompt, messages):
+        yield token
 
 
 @app.websocket("/ws/audio")
