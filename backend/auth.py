@@ -571,6 +571,24 @@ class AuthManager:
             self._conn.execute(
                 "CREATE INDEX IF NOT EXISTS idx_cmsg_conv ON conversation_messages(conversation_id, id);"
             )
+            self._conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS coaches (
+                    id TEXT PRIMARY KEY,
+                    user_id TEXT NOT NULL,
+                    name TEXT NOT NULL,
+                    system_prompt TEXT NOT NULL,
+                    voice TEXT NOT NULL DEFAULT 'af_heart',
+                    speech_speed REAL NOT NULL DEFAULT 1.0,
+                    starter_prompts_json TEXT NOT NULL DEFAULT '[]',
+                    created_at REAL NOT NULL,
+                    updated_at REAL NOT NULL
+                );
+                """
+            )
+            self._conn.execute(
+                "CREATE INDEX IF NOT EXISTS idx_coaches_user ON coaches(user_id, created_at ASC);"
+            )
 
         self._sqlite_coord = SqliteCoordinationBackend(self._conn, self._db_lock)
         target_redis = redis_url if redis_url is not None else os.getenv("REDIS_URL", "").strip()
@@ -1102,3 +1120,183 @@ class AuthManager:
                 )
                 return True
             return False
+
+    # ─── Custom User Coaches ───
+    @staticmethod
+    def _normalize_coach_fields(
+        name: str,
+        system_prompt: str,
+        voice: str = "af_heart",
+        speech_speed: float = 1.0,
+        starter_prompts: Optional[List[str]] = None,
+    ) -> Tuple[str, str, str, float, List[str]]:
+        clean_name = " ".join((name or "").split())
+        if not clean_name or len(clean_name) > 80:
+            raise ValueError("Coach name must be 1–80 characters.")
+        clean_prompt = (system_prompt or "").strip()
+        if not clean_prompt or len(clean_prompt) > 4000:
+            raise ValueError("System prompt must be 1–4000 characters.")
+        clean_voice = (voice or "af_heart").strip()[:40] or "af_heart"
+        try:
+            clean_speed = max(0.75, min(1.4, float(speech_speed)))
+        except (TypeError, ValueError):
+            clean_speed = 1.0
+        clean_starters: List[str] = []
+        if isinstance(starter_prompts, list):
+            for item in starter_prompts:
+                txt = " ".join(str(item or "").split())[:200]
+                if txt:
+                    clean_starters.append(txt)
+                if len(clean_starters) >= 6:
+                    break
+        return clean_name, clean_prompt, clean_voice, round(clean_speed, 2), clean_starters
+
+    @staticmethod
+    def _row_to_coach(row: sqlite3.Row) -> Dict[str, Any]:
+        try:
+            starters = json.loads(row["starter_prompts_json"] or "[]")
+            if not isinstance(starters, list):
+                starters = []
+        except Exception:
+            starters = []
+        return {
+            "id": row["id"],
+            "name": row["name"],
+            "system_prompt": row["system_prompt"],
+            "voice": row["voice"],
+            "speech_speed": float(row["speech_speed"]),
+            "starter_prompts": starters,
+            "created_at": row["created_at"],
+            "updated_at": row["updated_at"],
+        }
+
+    def list_coaches(self, user_id: str) -> List[Dict[str, Any]]:
+        with self._db_lock:
+            rows = self._conn.execute(
+                """
+                SELECT id, name, system_prompt, voice, speech_speed, starter_prompts_json, created_at, updated_at
+                FROM coaches
+                WHERE user_id = ?
+                ORDER BY created_at ASC
+                """,
+                (user_id,),
+            ).fetchall()
+        return [self._row_to_coach(r) for r in rows]
+
+    def get_coach(self, user_id: str, coach_id: str) -> Optional[Dict[str, Any]]:
+        clean_id = (coach_id or "").strip()
+        if not clean_id:
+            return None
+        with self._db_lock:
+            row = self._conn.execute(
+                """
+                SELECT id, name, system_prompt, voice, speech_speed, starter_prompts_json, created_at, updated_at
+                FROM coaches
+                WHERE id = ? AND user_id = ?
+                """,
+                (clean_id, user_id),
+            ).fetchone()
+        return self._row_to_coach(row) if row else None
+
+    def create_coach(
+        self,
+        user_id: str,
+        name: str,
+        system_prompt: str,
+        voice: str = "af_heart",
+        speech_speed: float = 1.0,
+        starter_prompts: Optional[List[str]] = None,
+    ) -> Dict[str, Any]:
+        clean_name, clean_prompt, clean_voice, clean_speed, clean_starters = (
+            self._normalize_coach_fields(name, system_prompt, voice, speech_speed, starter_prompts)
+        )
+        now = time.time()
+        coach_id = f"coach_{uuid.uuid4().hex[:12]}"
+        starters_json = json.dumps(clean_starters)
+        with self._db_lock, self._conn:
+            self._conn.execute(
+                """
+                INSERT INTO coaches (id, user_id, name, system_prompt, voice, speech_speed, starter_prompts_json, created_at, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    coach_id,
+                    user_id,
+                    clean_name,
+                    clean_prompt,
+                    clean_voice,
+                    clean_speed,
+                    starters_json,
+                    now,
+                    now,
+                ),
+            )
+        return {
+            "id": coach_id,
+            "name": clean_name,
+            "system_prompt": clean_prompt,
+            "voice": clean_voice,
+            "speech_speed": clean_speed,
+            "starter_prompts": clean_starters,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    def update_coach(
+        self,
+        user_id: str,
+        coach_id: str,
+        name: str,
+        system_prompt: str,
+        voice: str = "af_heart",
+        speech_speed: float = 1.0,
+        starter_prompts: Optional[List[str]] = None,
+    ) -> Optional[Dict[str, Any]]:
+        clean_id = (coach_id or "").strip()
+        if not clean_id:
+            return None
+        clean_name, clean_prompt, clean_voice, clean_speed, clean_starters = (
+            self._normalize_coach_fields(name, system_prompt, voice, speech_speed, starter_prompts)
+        )
+        now = time.time()
+        starters_json = json.dumps(clean_starters)
+        with self._db_lock, self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE coaches
+                SET name = ?, system_prompt = ?, voice = ?, speech_speed = ?, starter_prompts_json = ?, updated_at = ?
+                WHERE id = ? AND user_id = ?
+                """,
+                (
+                    clean_name,
+                    clean_prompt,
+                    clean_voice,
+                    clean_speed,
+                    starters_json,
+                    now,
+                    clean_id,
+                    user_id,
+                ),
+            )
+            if cur.rowcount == 0:
+                return None
+            row = self._conn.execute(
+                """
+                SELECT id, name, system_prompt, voice, speech_speed, starter_prompts_json, created_at, updated_at
+                FROM coaches
+                WHERE id = ? AND user_id = ?
+                """,
+                (clean_id, user_id),
+            ).fetchone()
+        return self._row_to_coach(row) if row else None
+
+    def delete_coach(self, user_id: str, coach_id: str) -> bool:
+        clean_id = (coach_id or "").strip()
+        if not clean_id:
+            return False
+        with self._db_lock, self._conn:
+            cur = self._conn.execute(
+                "DELETE FROM coaches WHERE id = ? AND user_id = ?",
+                (clean_id, user_id),
+            )
+            return cur.rowcount > 0

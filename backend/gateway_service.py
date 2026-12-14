@@ -262,6 +262,14 @@ class RefreshPayload(BaseModel):
     refresh_token: Optional[str] = None
 
 
+class CoachPayload(BaseModel):
+    name: str
+    system_prompt: str
+    voice: str = "af_heart"
+    speech_speed: float = 1.0
+    starter_prompts: List[str] = []
+
+
 def _extract_bearer_token(auth_header: Optional[str]) -> Optional[str]:
     if not auth_header:
         return None
@@ -678,6 +686,69 @@ async def delete_conversation(conversation_id: str, request: Request):
     return {"deleted": True}
 
 
+# ─── Custom Study Coaches API ───
+@app.get("/api/coaches")
+async def list_coaches(request: Request):
+    assert auth_manager is not None
+    user = _require_http_user(request)
+    coaches = await asyncio.to_thread(auth_manager.list_coaches, user.id)
+    return {"coaches": coaches}
+
+
+@app.post("/api/coaches")
+async def create_coach(payload: CoachPayload, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    try:
+        coach = await asyncio.to_thread(
+            auth_manager.create_coach,
+            user.id,
+            payload.name,
+            payload.system_prompt,
+            payload.voice,
+            payload.speech_speed,
+            payload.starter_prompts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"coach": coach}
+
+
+@app.put("/api/coaches/{coach_id}")
+async def update_coach(coach_id: str, payload: CoachPayload, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    try:
+        coach = await asyncio.to_thread(
+            auth_manager.update_coach,
+            user.id,
+            coach_id,
+            payload.name,
+            payload.system_prompt,
+            payload.voice,
+            payload.speech_speed,
+            payload.starter_prompts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not coach:
+        raise HTTPException(status_code=404, detail="Coach not found")
+    return {"coach": coach}
+
+
+@app.delete("/api/coaches/{coach_id}")
+async def delete_coach(coach_id: str, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    deleted = await asyncio.to_thread(auth_manager.delete_coach, user.id, coach_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Coach not found")
+    return {"deleted": True}
+
+
 # ─── Health & Admin Telemetry Endpoints ───
 @app.get("/api/health")
 async def get_health():
@@ -907,16 +978,45 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.close(code=1003, reason="Invalid JSON config")
             return
 
-        tts_voice = str(config.get("tts_voice", "af_heart"))
         stt_model = str(config.get("stt_model", "small.en"))
         coach_mode = str(config.get("coach_mode", "socratic"))
-        if coach_mode not in COACH_PROMPTS:
-            coach_mode = "socratic"
+        coach_id = str(config.get("coach_id") or "").strip()
+        custom_system_prompt = str(config.get("system_prompt") or "").strip()
+        custom_coach_name = str(config.get("coach_name") or "").strip()
+
         audio_codec = str(config.get("audio_codec", "pcm16")).lower()
         if audio_codec not in SUPPORTED_CODECS:
             audio_codec = "pcm16"
+
+        coach_doc = (
+            await asyncio.to_thread(auth_manager.get_coach, user.id, coach_id)
+            if coach_id
+            else None
+        )
+        if coach_doc:
+            base_prompt = coach_doc["system_prompt"]
+            coach_label = coach_doc["name"]
+            tts_voice = str(config.get("tts_voice") or coach_doc["voice"] or "af_heart")
+            raw_speed = config.get("speech_speed", coach_doc["speech_speed"])
+        elif custom_system_prompt:
+            base_prompt = custom_system_prompt[:4000]
+            coach_label = (
+                custom_coach_name[:80]
+                if custom_coach_name
+                else str(coach_mode or "Custom Coach")[:80]
+            )
+            tts_voice = str(config.get("tts_voice", "af_heart"))
+            raw_speed = config.get("speech_speed", 1.0)
+        else:
+            if coach_mode not in COACH_PROMPTS:
+                coach_mode = "socratic"
+            base_prompt = COACH_PROMPTS[coach_mode]
+            coach_label = custom_coach_name[:80] if custom_coach_name else coach_mode
+            tts_voice = str(config.get("tts_voice", "af_heart"))
+            raw_speed = config.get("speech_speed", 1.0)
+
         try:
-            speech_speed = max(0.75, min(1.4, float(config.get("speech_speed", 1.0))))
+            speech_speed = max(0.75, min(1.4, float(raw_speed)))
         except (TypeError, ValueError):
             speech_speed = 1.0
 
@@ -936,7 +1036,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
         requested_conv_id = config.get("conversation_id")
         conv_id = await asyncio.to_thread(
-            auth_manager.ensure_conversation, user.id, requested_conv_id, coach_mode
+            auth_manager.ensure_conversation, user.id, requested_conv_id, coach_label
         )
         rolling_summary, persisted_history = await asyncio.to_thread(
             auth_manager.get_conversation_context, user.id, conv_id, 12
@@ -944,7 +1044,6 @@ async def websocket_endpoint(websocket: WebSocket):
 
         vad_state = vad_engine.SileroVadConnectionState()
         voice_spec = f"{tts_voice}|{speech_speed:.2f}"
-        base_prompt = COACH_PROMPTS[coach_mode]
         history: List[Dict[str, str]] = [
             {"role": m["role"], "content": m["content"]} for m in persisted_history
         ]
@@ -970,12 +1069,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 "type": "session_ready",
                 "user": user.to_public_dict(),
                 "conversation_id": conv_id,
+                "coach_name": coach_label,
                 "history": persisted_history,
                 "rolling_summary": summary_state,
                 "config": {
                     "tts_voice": tts_voice,
                     "stt_model": stt_model,
-                    "coach_mode": coach_mode,
+                    "coach_mode": coach_label,
+                    "coach_name": coach_label,
                     "speech_speed": speech_speed,
                     "audio_codec": audio_codec,
                 },

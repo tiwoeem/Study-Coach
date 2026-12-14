@@ -218,7 +218,11 @@ export default function useAudioSession({ onAuthExpired } = {}) {
   const [sessionConfig, setSessionConfig] = useState({
     voice: 'af_heart',
     model: 'small.en',
+    coachId: null,
+    coachName: '',
     coachMode: 'interview',
+    systemPrompt: '',
+    starterPrompts: [],
     speechSpeed: 1.0,
     audioCodec: 'pcm16',
   });
@@ -480,6 +484,9 @@ export default function useAudioSession({ onAuthExpired } = {}) {
             }
             if (msg.conversation_id) {
               setActiveConversationId(msg.conversation_id);
+            }
+            if (msg.coach_name) {
+              setSessionConfig((prev) => ({ ...prev, coachName: prev.coachName || msg.coach_name }));
             }
             if (Array.isArray(msg.history) && msg.history.length > 0) {
               setMessages(
@@ -784,7 +791,11 @@ export default function useAudioSession({ onAuthExpired } = {}) {
     async ({
       voice,
       model,
+      coachId = null,
+      coachName = '',
       coachMode = 'interview',
+      systemPrompt = '',
+      starterPrompts = [],
       speechSpeed = 1.0,
       audioCodec = 'pcm16',
       conversationId = null,
@@ -809,7 +820,17 @@ export default function useAudioSession({ onAuthExpired } = {}) {
       setCurrentAiText('');
       setTurnHistory([]);
       setActiveConversationId(conversationId);
-      setSessionConfig({ voice, model, coachMode, speechSpeed, audioCodec });
+      setSessionConfig({
+        voice,
+        model,
+        coachId,
+        coachName,
+        coachMode,
+        systemPrompt,
+        starterPrompts,
+        speechSpeed,
+        audioCodec,
+      });
       currentAiTextRef.current = '';
 
       // Initiate AudioContext and microphone permission synchronously within the click gesture
@@ -879,7 +900,10 @@ export default function useAudioSession({ onAuthExpired } = {}) {
           JSON.stringify({
             tts_voice: voice,
             stt_model: model,
+            coach_id: coachId,
+            coach_name: coachName,
             coach_mode: coachMode,
+            system_prompt: systemPrompt,
             speech_speed: speechSpeed,
             audio_codec: audioCodec,
             conversation_id: conversationId,

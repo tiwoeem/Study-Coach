@@ -20,6 +20,7 @@ export default function App() {
   const [healthError, setHealthError] = useState(false);
   const [navTab, setNavTab] = useState("studio");
   const [conversations, setConversations] = useState([]);
+  const [coaches, setCoaches] = useState([]);
 
   const authHeadingRef = useRef(null);
   const setupHeadingRef = useRef(null);
@@ -47,6 +48,7 @@ export default function App() {
     runViewTransition(() => {
       setUser(null);
       setConversations([]);
+      setCoaches([]);
       setAuthMessage("Your session expired. Please sign in again.");
     }, authHeadingRef);
   }, [runViewTransition]);
@@ -90,6 +92,21 @@ export default function App() {
       }
     } catch {
       // Ignore transient conversation load errors
+    }
+  }, []);
+
+  const loadCoaches = useCallback(async () => {
+    try {
+      const res = await fetch("/api/coaches", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCoaches(data.coaches || []);
+      }
+    } catch {
+      // Ignore transient coach load errors
     }
   }, []);
 
@@ -159,8 +176,9 @@ export default function App() {
   useEffect(() => {
     if (user) {
       loadConversations();
+      loadCoaches();
     }
-  }, [user, status, loadConversations]);
+  }, [user, status, loadConversations, loadCoaches]);
 
   const handleAuthenticated = useCallback(
     (nextUser) => {
@@ -190,6 +208,7 @@ export default function App() {
       setNavTab("studio");
       setUser(null);
       setConversations([]);
+      setCoaches([]);
     }, authHeadingRef);
   }, [endSession, runViewTransition]);
 
@@ -250,6 +269,8 @@ export default function App() {
             user={user}
             navTab={effectiveNavTab}
             onSelectTab={handleSelectTab}
+            coaches={coaches}
+            onCoachesChange={setCoaches}
             conversations={conversations}
             onConversationsChange={setConversations}
             health={health}

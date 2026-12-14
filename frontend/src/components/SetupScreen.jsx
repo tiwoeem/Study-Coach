@@ -2,26 +2,26 @@ import { useState, useEffect, useMemo } from "react";
 import {
   ActivityIcon,
   BotIcon,
-  HistoryIcon,
   LayersIcon,
-  MessageSquareIcon,
-  MicIcon,
+  PencilIcon,
   PlayIcon,
-  SettingsIcon,
+  PlusIcon,
   ShieldIcon,
   Trash2Icon,
   Volume2Icon,
-  ZapIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { COACH_MODES, CODECS, KOKORO_VOICES, STT_MODELS } from "../constants";
+import { CODECS, KOKORO_VOICES, STT_MODELS } from "../constants";
 import { csrfHeaders } from "../hooks/useAudioSession";
 import { getUserAvatar } from "../lib/avatars";
+import CoachModal from "./CoachModal";
 
 export default function SetupScreen({
   user,
   navTab = "studio",
   onSelectTab,
+  coaches = [],
+  onCoachesChange,
   conversations = [],
   onConversationsChange,
   health,
@@ -38,11 +38,12 @@ export default function SetupScreen({
   );
   const isAdmin = user?.role === "admin";
 
-  const [coachMode, setCoachMode] = useState("interview");
   const [voice, setVoice] = useState("af_heart");
   const [speechSpeed, setSpeechSpeed] = useState(1.0);
   const [model, setModel] = useState("small.en");
   const [audioCodec, setAudioCodec] = useState("pcm16");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingCoach, setEditingCoach] = useState(null);
 
   useEffect(() => {
     if (!allowedSet.has(model)) {
@@ -50,16 +51,74 @@ export default function SetupScreen({
     }
   }, [allowedSet, model]);
 
-  const handleStart = (conversationId = null, overrideMode = null) => {
+  const handleStartCoach = (coach, conversationId = null) => {
     onDismissError?.();
     onStart({
-      voice,
+      coachId: coach.id,
+      coachName: coach.name,
+      systemPrompt: coach.system_prompt,
+      starterPrompts: coach.starter_prompts || [],
+      voice: coach.voice || voice,
+      speechSpeed: typeof coach.speech_speed === "number" ? coach.speech_speed : speechSpeed,
       model,
-      coachMode: overrideMode || coachMode,
-      speechSpeed,
       audioCodec,
       conversationId,
     });
+  };
+
+  const handleResumeConv = (conv) => {
+    onDismissError?.();
+    const matched = coaches.find((c) => c.name === conv.coach_mode);
+    if (matched) {
+      handleStartCoach(matched, conv.id);
+      return;
+    }
+    onStart({
+      coachMode: conv.coach_mode,
+      coachName: conv.coach_mode,
+      voice,
+      speechSpeed,
+      model,
+      audioCodec,
+      conversationId: conv.id,
+    });
+  };
+
+  const handleDeleteCoach = async (coach) => {
+    try {
+      const res = await fetch(`/api/coaches/${encodeURIComponent(coach.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: csrfHeaders(),
+      });
+      if (res.ok) {
+        onCoachesChange?.((prev) => prev.filter((c) => c.id !== coach.id));
+        toast.success(`Removed "${coach.name}"`);
+      } else {
+        toast.error("Could not delete study coach.");
+      }
+    } catch {
+      toast.error("Failed to delete study coach.");
+    }
+  };
+
+  const handleSavedCoach = (savedCoach, isEdit) => {
+    onCoachesChange?.((prev) => {
+      if (isEdit) {
+        return prev.map((c) => (c.id === savedCoach.id ? savedCoach : c));
+      }
+      return [...prev, savedCoach];
+    });
+  };
+
+  const openCreateCoach = () => {
+    setEditingCoach(null);
+    setModalOpen(true);
+  };
+
+  const openEditCoach = (coach) => {
+    setEditingCoach(coach);
+    setModalOpen(true);
   };
 
   const handleDeleteConv = async (convId, title) => {
@@ -169,143 +228,85 @@ export default function SetupScreen({
                   tabIndex={-1}
                   className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
                 >
-                  Choose Your Interview Coach
+                  Your Study Coaches
                 </h1>
                 <p className="opacity-70 mt-1">
-                  Pick a coaching mode and start practicing.
+                  Create custom coaches with your own prompts and start practicing.
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  className="btn btn-outline"
-                  onClick={() => onSelectTab?.("settings")}
-                >
-                  <SettingsIcon className="size-4" />
-                  <span>Settings</span>
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-primary"
-                  onClick={() => handleStart(null)}
-                >
-                  <ZapIcon className="size-4 mr-1" />
-                  Start Voice Session
-                </button>
-              </div>
+              <button type="button" className="btn btn-primary gap-1.5" onClick={openCreateCoach}>
+                <PlusIcon className="size-4" />
+                <span>New Coach</span>
+              </button>
             </div>
 
-            {/* Coaching Mode List */}
-            <section
-              className="rounded-2xl bg-base-200 border border-base-300 divide-y divide-base-300 overflow-hidden"
-              aria-label="Coaching modes"
-            >
-              {COACH_MODES.map((item) => {
-                const isSelected = coachMode === item.id;
-                return (
+            {coaches.length === 0 ? (
+              <div className="card bg-base-200 border border-base-300 p-10 text-center space-y-3">
+                <BotIcon className="size-10 mx-auto text-primary opacity-75" />
+                <h2 className="font-semibold text-lg">No study coaches yet</h2>
+                <p className="text-sm opacity-70 max-w-md mx-auto">
+                  Create your first coach with a custom name, system prompt, and voice to begin.
+                </p>
+                <div className="pt-1">
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm gap-1.5"
+                    onClick={openCreateCoach}
+                  >
+                    <PlusIcon className="size-4" />
+                    <span>Create Study Coach</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <section
+                className="rounded-2xl bg-base-200 border border-base-300 divide-y divide-base-300 overflow-hidden"
+                aria-label="Study coaches"
+              >
+                {coaches.map((coach) => (
                   <div
-                    key={item.id}
-                    role="button"
-                    tabIndex={0}
-                    onClick={() => setCoachMode(item.id)}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        setCoachMode(item.id);
-                      }
-                    }}
-                    className={`px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
-                      isSelected ? "bg-primary/10" : "hover:bg-base-300/40"
-                    }`}
+                    key={coach.id}
+                    className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-base-300/30 transition-colors"
                   >
                     <div className="flex items-center gap-3 min-w-0">
                       <div className="avatar shrink-0">
                         <div className="size-10 rounded-full">
-                          <img src={getUserAvatar(item.label)} alt={item.label} />
+                          <img src={getUserAvatar(coach.name)} alt={coach.name} />
                         </div>
                       </div>
-                      <h2 className="font-semibold text-base truncate">{item.label}</h2>
+                      <h2 className="font-semibold text-base truncate">{coach.name}</h2>
                     </div>
 
-                    <div className="flex items-center gap-2 shrink-0">
-                      {isSelected && (
-                        <span className="badge badge-primary badge-sm">Selected</span>
-                      )}
+                    <div className="flex items-center gap-1.5 shrink-0">
                       <button
                         type="button"
-                        className="btn btn-sm btn-outline gap-1.5"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleStart(null, item.id);
-                        }}
+                        className="btn btn-ghost btn-sm btn-square"
+                        onClick={() => openEditCoach(coach)}
+                        aria-label={`Edit ${coach.name}`}
+                        title="Edit coach"
+                      >
+                        <PencilIcon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-square text-error"
+                        onClick={() => handleDeleteCoach(coach)}
+                        aria-label={`Delete ${coach.name}`}
+                        title="Delete coach"
+                      >
+                        <Trash2Icon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm gap-1.5"
+                        onClick={() => handleStartCoach(coach)}
                       >
                         <PlayIcon className="size-3.5" />
                         <span>Start</span>
                       </button>
                     </div>
                   </div>
-                );
-              })}
-            </section>
-
-            {/* Recent Saved Conversations */}
-            {conversations.length > 0 && (
-              <section className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-2xl font-bold tracking-tight">Recent Sessions</h2>
-                    <p className="text-sm opacity-70">
-                      Pick up right where you left off.
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => onSelectTab?.("history")}
-                  >
-                    <HistoryIcon className="size-4 mr-1" />
-                    View All ({conversations.length})
-                  </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {conversations.slice(0, 3).map((conv) => (
-                    <div
-                      key={conv.id}
-                      className="card bg-base-200 border border-base-300 hover:shadow-md transition-shadow"
-                    >
-                      <div className="card-body p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold line-clamp-1">{conv.title}</h3>
-                          <span className="badge badge-secondary badge-sm shrink-0">
-                            {conv.coach_mode}
-                          </span>
-                        </div>
-                        <p className="text-xs opacity-70">
-                          {conv.message_count} stored messages
-                        </p>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm flex-1"
-                            onClick={() => handleStart(conv.id, conv.coach_mode)}
-                          >
-                            <MessageSquareIcon className="size-3.5" />
-                            Resume
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm text-error"
-                            onClick={() => handleDeleteConv(conv.id, conv.title)}
-                            aria-label={`Delete ${conv.title}`}
-                          >
-                            <Trash2Icon className="size-4" />
-                          </button>
-                        </div>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                ))}
               </section>
             )}
           </>
@@ -327,9 +328,12 @@ export default function SetupScreen({
                   Resume any of your previous coaching sessions.
                 </p>
               </div>
-              <button type="button" className="btn btn-primary" onClick={() => handleStart(null)}>
-                <MicIcon className="size-4 mr-1" />
-                New Session
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => onSelectTab?.("studio")}
+              >
+                Go to Coaches
               </button>
             </div>
 
@@ -370,7 +374,7 @@ export default function SetupScreen({
                         <button
                           type="button"
                           className="btn btn-primary btn-sm flex-1"
-                          onClick={() => handleStart(conv.id, conv.coach_mode)}
+                          onClick={() => handleResumeConv(conv)}
                         >
                           Resume Session
                         </button>
@@ -394,27 +398,17 @@ export default function SetupScreen({
         {/* TAB 3: VOICE & AUDIO SETTINGS */}
         {navTab === "settings" && (
           <section className="space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-              <div>
-                <h1
-                  ref={headingRef}
-                  tabIndex={-1}
-                  className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
-                >
-                  Voice &amp; Audio Settings
-                </h1>
-                <p className="opacity-70 mt-1">
-                  Customize your coach voice, speed, and audio preferences.
-                </p>
-              </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleStart(null)}
+            <div>
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
               >
-                <ZapIcon className="size-4 mr-1" />
-                Start Voice Session
-              </button>
+                Voice &amp; Audio Settings
+              </h1>
+              <p className="opacity-70 mt-1">
+                Customize default voice, speed, speech recognition, and audio quality.
+              </p>
             </div>
 
             <div className="card bg-base-200 border border-base-300 shadow-sm">
@@ -653,6 +647,15 @@ export default function SetupScreen({
           </section>
         )}
       </div>
+
+      <CoachModal
+        open={modalOpen}
+        coach={editingCoach}
+        defaultVoice={voice}
+        defaultSpeed={speechSpeed}
+        onClose={() => setModalOpen(false)}
+        onSaved={handleSavedCoach}
+      />
     </div>
   );
 }

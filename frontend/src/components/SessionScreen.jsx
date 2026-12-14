@@ -8,7 +8,6 @@ import {
   SendIcon,
   StopCircleIcon,
 } from "lucide-react";
-import { COACH_MODES, STARTER_PROMPTS_BY_MODE } from "../constants";
 import { getUserAvatar } from "../lib/avatars";
 
 const PIPELINE_LABELS = {
@@ -204,8 +203,9 @@ export default function SessionScreen({
   };
 
   const latestMetrics = turnHistory[turnHistory.length - 1] || null;
-  const starterPrompts =
-    STARTER_PROMPTS_BY_MODE[sessionConfig?.coachMode] || STARTER_PROMPTS_BY_MODE.socratic;
+  const starterPrompts = Array.isArray(sessionConfig?.starterPrompts)
+    ? sessionConfig.starterPrompts
+    : [];
   const hasMessages = messages.length > 0 || currentAiText;
 
   const pipelineStages = [
@@ -241,10 +241,7 @@ export default function SessionScreen({
       (latestMetrics.tts_first_ms || 0)
     : 0;
 
-  const coachModeLabel =
-    COACH_MODES.find((m) => m.id === sessionConfig?.coachMode)?.label ||
-    sessionConfig?.coachMode ||
-    "Coach";
+  const coachName = sessionConfig?.coachName || sessionConfig?.coachMode || "Study Coach";
 
   return (
     <div className="h-[calc(100dvh-4rem)] flex flex-col bg-base-100">
@@ -254,7 +251,7 @@ export default function SessionScreen({
           <h1 ref={headingRef} tabIndex={-1} className="font-semibold text-sm sm:text-base focus:outline-none">
             Live Coaching Session
           </h1>
-          <span className="badge badge-primary badge-sm">{coachModeLabel}</span>
+          <span className="badge badge-primary badge-sm">{coachName}</span>
         </div>
 
         {isAdmin && (
@@ -366,26 +363,30 @@ export default function SessionScreen({
                 <div className="space-y-1 max-w-md">
                   <h2 className="text-lg font-semibold">
                     {micAvailable
-                      ? "Speak naturally or pick a starter prompt"
+                      ? starterPrompts.length > 0
+                        ? "Speak naturally or pick a starter prompt"
+                        : "Speak naturally or type a message below"
                       : "Microphone unavailable — type a prompt below"}
                   </h2>
                   <p className="text-xs opacity-70">
                     Speak naturally — your coach will automatically respond when you pause.
                   </p>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2 max-w-xl">
-                  {starterPrompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="btn btn-outline btn-xs sm:btn-sm normal-case"
-                      disabled={!canSendText}
-                      onClick={() => onSendText?.(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
+                {starterPrompts.length > 0 && (
+                  <div className="flex flex-wrap justify-center gap-2 max-w-xl">
+                    {starterPrompts.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="btn btn-outline btn-xs sm:btn-sm normal-case"
+                        disabled={!canSendText}
+                        onClick={() => onSendText?.(prompt)}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -396,13 +397,13 @@ export default function SessionScreen({
                   <div className="chat-image avatar">
                     <div className="w-9 rounded-full">
                       <img
-                        src={getUserAvatar(isUser ? user?.name : "Study Coach")}
-                        alt={isUser ? user?.name || "You" : "Study Coach"}
+                        src={getUserAvatar(isUser ? user?.name : coachName)}
+                        alt={isUser ? user?.name || "You" : coachName}
                       />
                     </div>
                   </div>
                   <div className="chat-header text-xs opacity-70 mb-1 flex items-center gap-1.5">
-                    <span>{isUser ? user?.name || "You" : "Study Coach"}</span>
+                    <span>{isUser ? user?.name || "You" : coachName}</span>
                     {msg.interrupted && (
                       <span className="badge badge-warning badge-xs">BARGE-IN</span>
                     )}
@@ -440,11 +441,11 @@ export default function SessionScreen({
               <div className="chat chat-start">
                 <div className="chat-image avatar">
                   <div className="w-9 rounded-full">
-                    <img src={getUserAvatar("Study Coach")} alt="Study Coach" />
+                    <img src={getUserAvatar(coachName)} alt={coachName} />
                   </div>
                 </div>
                 <div className="chat-header text-xs opacity-70 mb-1 flex items-center gap-1.5">
-                  <span>Study Coach</span>
+                  <span>{coachName}</span>
                   <span className="loading loading-dots loading-xs text-primary" />
                 </div>
                 <div className="chat-bubble bg-base-100 text-base-content border border-base-300 text-sm leading-relaxed">
