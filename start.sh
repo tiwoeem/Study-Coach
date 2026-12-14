@@ -31,20 +31,23 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-echo "Starting STT Worker (port 5555)..."
+export ENABLE_DEMO_AUTH="${ENABLE_DEMO_AUTH:-true}"
+TTS_PROCESSES="${TTS_PROCESSES:-2}"
+
+echo "Starting Local STT Worker (Faster-Whisper, ZeroMQ :5555)..."
 "$PYTHON" "$ROOT_DIR/backend/stt_worker.py" --workers 4 --precision int8 > "$ROOT_DIR/logs/stt.log" 2>&1 &
 STT_PID=$!
 
-echo "Starting TTS Worker (port 5556)..."
-"$PYTHON" "$ROOT_DIR/backend/tts_worker.py" > "$ROOT_DIR/logs/tts.log" 2>&1 &
+echo "Starting Local TTS Worker (Kokoro-82M INT8 ONNX x${TTS_PROCESSES} processes, ZeroMQ :5556)..."
+"$PYTHON" "$ROOT_DIR/backend/tts_worker.py" --processes "$TTS_PROCESSES" > "$ROOT_DIR/logs/tts.log" 2>&1 &
 TTS_PID=$!
 
 echo ""
 echo "=================================================="
-echo "  Study Coach UI:         http://localhost:8000"
-echo "  Prometheus Dashboard:   http://localhost:8000/dashboard"
+echo "  Study Coach Workbench:  http://localhost:8000"
+echo "  Admin Telemetry UI:     http://localhost:8000/dashboard (admin)"
 echo "  Health Check:           http://localhost:8000/api/health"
-echo "  Raw Metrics:            http://localhost:8000/metrics/"
+echo "  Raw Metrics:            http://localhost:8000/metrics/ (admin)"
 echo "  Worker Logs:            logs/stt.log, logs/tts.log"
 echo "=================================================="
 echo ""

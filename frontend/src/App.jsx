@@ -1,9 +1,56 @@
-import './index.css';
-import SetupScreen from './components/SetupScreen';
-import SessionScreen from './components/SessionScreen';
-import useAudioSession from './hooks/useAudioSession';
+import { useState, useEffect, useCallback, useRef } from "react";
+import { Toaster } from "react-hot-toast";
+import "./index.css";
+import AuthScreen from "./components/AuthScreen";
+import Layout from "./components/Layout";
+import PageLoader from "./components/PageLoader";
+import SetupScreen from "./components/SetupScreen";
+import SessionScreen from "./components/SessionScreen";
+import ArchitectureModal from "./components/ArchitectureModal";
+import useAudioSession, { csrfHeaders } from "./hooks/useAudioSession";
+import { useThemeStore } from "./store/useThemeStore";
 
-function App() {
+export default function App() {
+  const { theme } = useThemeStore();
+  const [user, setUser] = useState(null);
+  const [authChecked, setAuthChecked] = useState(false);
+  const [authMessage, setAuthMessage] = useState("");
+  const [archOpen, setArchOpen] = useState(false);
+  const [health, setHealth] = useState(null);
+  const [healthError, setHealthError] = useState(false);
+  const [navTab, setNavTab] = useState("studio");
+  const [conversations, setConversations] = useState([]);
+
+  const authHeadingRef = useRef(null);
+  const setupHeadingRef = useRef(null);
+  const sessionHeadingRef = useRef(null);
+
+  const runViewTransition = useCallback((updateFn, targetRef) => {
+    const routeFocus = () => {
+      requestAnimationFrame(() => {
+        targetRef?.current?.focus({ preventScroll: true });
+      });
+    };
+
+    if (typeof document !== "undefined" && typeof document.startViewTransition === "function") {
+      const transition = document.startViewTransition(() => {
+        updateFn();
+      });
+      transition.finished.finally(routeFocus);
+    } else {
+      updateFn();
+      routeFocus();
+    }
+  }, []);
+
+  const handleAuthExpired = useCallback(() => {
+    runViewTransition(() => {
+      setUser(null);
+      setConversations([]);
+      setAuthMessage("Your session expired. Please sign in again.");
+    }, authHeadingRef);
+  }, [runViewTransition]);
+
   const {
     status,
     pipeline,
@@ -13,51 +60,240 @@ function App() {
     isMuted,
     micAvailable,
     error,
+    captureEngine,
+    vadStateBytes,
+    autoBargeIn,
+    turnHistory,
+    adaptiveJitterMs,
+    activeConversationId,
     sessionConfig,
     startSession,
     endSession,
     toggleMute,
+    interruptTurn,
+    setAutoBargeIn,
     sendTextMessage,
     clearError,
-  } = useAudioSession();
+  } = useAudioSession({ onAuthExpired: handleAuthExpired });
 
-  const isInSession = status === 'connecting' || status === 'connected';
+  const loadConversations = useCallback(async () => {
+    try {
+      const res = await fetch("/api/conversations", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setConversations(data.conversations || []);
+      }
+    } catch {
+      // Ignore transient conversation load errors
+    }
+  }, []);
 
-  const handleStart = (voice, model) => {
-    startSession(voice, model);
-  };
+  useEffect(() => {
+    let active = true;
+    const bootstrap = async () => {
+      try {
+        const [meRes, healthRes] = await Promise.all([
+          fetch("/api/auth/me", { credentials: "include", cache: "no-store" }),
+          fetch("/api/health", { cache: "no-store" }),
+        ]);
+        if (healthRes.ok && active) {
+          setHealth(await healthRes.json());
+          setHealthError(false);
+        } else if (active) {
+          setHealthError(true);
+        }
 
-  const handleEnd = () => {
+        if (meRes.ok && active) {
+          const data = await meRes.json();
+          setUser(data.user);
+        } else if (meRes.status === 401 && active) {
+          const refRes = await fetch("/api/auth/refresh", {
+            method: "POST",
+            credentials: "include",
+            headers: csrfHeaders(),
+          });
+          if (refRes.ok && active) {
+            const data = await refRes.json();
+            setUser(data.user);
+          }
+        }
+      } catch {
+        if (active) setHealthError(true);
+      } finally {
+        if (active) setAuthChecked(true);
+      }
+    };
+    bootstrap();
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    const pollHealth = async () => {
+      try {
+        const res = await fetch("/api/health", { cache: "no-store" });
+        if (!res.ok) throw new Error("Health check failed");
+        const data = await res.json();
+        if (active) {
+          setHealth(data);
+          setHealthError(false);
+        }
+      } catch {
+        if (active) setHealthError(true);
+      }
+    };
+    const id = setInterval(pollHealth, 5000);
+    return () => {
+      active = false;
+      clearInterval(id);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (user) {
+      loadConversations();
+    }
+  }, [user, status, loadConversations]);
+
+  const handleAuthenticated = useCallback(
+    (nextUser) => {
+      runViewTransition(() => {
+        setAuthMessage("");
+        setNavTab("studio");
+        setUser(nextUser);
+      }, setupHeadingRef);
+    },
+    [runViewTransition]
+  );
+
+  const handleLogout = useCallback(async () => {
     endSession();
-  };
+    try {
+      await fetch("/api/auth/logout", {
+        method: "POST",
+        credentials: "include",
+        headers: csrfHeaders(),
+      });
+    } catch {
+      // Ignore logout network error
+    }
+    runViewTransition(() => {
+      setUser(null);
+      setConversations([]);
+    }, authHeadingRef);
+  }, [endSession, runViewTransition]);
 
-  if (!isInSession) {
-    return (
-      <SetupScreen
-        onStart={handleStart}
-        error={error}
-        onDismissError={clearError}
-      />
-    );
+  const handleStart = useCallback(
+    (config) => {
+      runViewTransition(() => {
+        startSession(config);
+      }, sessionHeadingRef);
+    },
+    [runViewTransition, startSession]
+  );
+
+  const handleEnd = useCallback(() => {
+    runViewTransition(() => {
+      endSession();
+    }, setupHeadingRef);
+  }, [endSession, runViewTransition]);
+
+  const isInSession = Boolean(user) && (status === "connecting" || status === "connected");
+  const workersReady = health ? Boolean(health.stt_worker && health.tts_worker) : null;
+
+  if (!authChecked) {
+    return <PageLoader />;
   }
 
   return (
-    <SessionScreen
-      status={status}
-      pipeline={pipeline}
-      messages={messages}
-      currentAiText={currentAiText}
-      analyserRef={analyserRef}
-      isMuted={isMuted}
-      micAvailable={micAvailable}
-      error={error}
-      sessionConfig={sessionConfig}
-      onToggleMute={toggleMute}
-      onSendText={sendTextMessage}
-      onDismissError={clearError}
-      onEnd={handleEnd}
-    />
+    <div className="min-h-screen" data-theme={theme}>
+      {!user ? (
+        <AuthScreen
+          onAuthenticated={handleAuthenticated}
+          onOpenArch={() => setArchOpen(true)}
+          headingRef={authHeadingRef}
+          authMessage={authMessage}
+          health={health}
+        />
+      ) : !isInSession ? (
+        <Layout
+          showSidebar={true}
+          user={user}
+          navTab={navTab}
+          onSelectTab={setNavTab}
+          conversationCount={conversations.length}
+          workersReady={workersReady}
+          isInSession={false}
+          onOpenArch={() => setArchOpen(true)}
+          onLogout={handleLogout}
+        >
+          <SetupScreen
+            user={user}
+            navTab={navTab}
+            onSelectTab={setNavTab}
+            conversations={conversations}
+            onConversationsChange={setConversations}
+            health={health}
+            healthError={healthError}
+            onStart={handleStart}
+            onOpenArch={() => setArchOpen(true)}
+            headingRef={setupHeadingRef}
+            error={error}
+            onDismissError={clearError}
+          />
+        </Layout>
+      ) : (
+        <Layout
+          showSidebar={false}
+          user={user}
+          navTab={navTab}
+          onSelectTab={setNavTab}
+          conversationCount={conversations.length}
+          workersReady={workersReady}
+          isInSession={true}
+          onOpenArch={() => setArchOpen(true)}
+          onLogout={handleLogout}
+        >
+          <SessionScreen
+            user={user}
+            status={status}
+            pipeline={pipeline}
+            messages={messages}
+            currentAiText={currentAiText}
+            analyserRef={analyserRef}
+            isMuted={isMuted}
+            micAvailable={micAvailable}
+            error={error}
+            captureEngine={captureEngine}
+            vadStateBytes={vadStateBytes}
+            autoBargeIn={autoBargeIn}
+            turnHistory={turnHistory}
+            adaptiveJitterMs={adaptiveJitterMs}
+            activeConversationId={activeConversationId}
+            sessionConfig={sessionConfig}
+            onToggleMute={toggleMute}
+            onInterrupt={interruptTurn}
+            onToggleAutoBargeIn={setAutoBargeIn}
+            onSendText={sendTextMessage}
+            onDismissError={clearError}
+            onEnd={handleEnd}
+            headingRef={sessionHeadingRef}
+          />
+        </Layout>
+      )}
+
+      <ArchitectureModal
+        open={archOpen}
+        onClose={() => setArchOpen(false)}
+        health={health}
+      />
+
+      <Toaster position="top-center" />
+    </div>
   );
 }
-
-export default App;

@@ -33,7 +33,7 @@ jobs:
         run: |
           echo "Waiting for services to become healthy..."
           for i in $(seq 1 30); do
-            if curl -sf http://localhost:8000/metrics/ > /dev/null 2>&1; then
+            if curl -sf http://localhost:8000/api/health > /dev/null 2>&1; then
               echo "Gateway is healthy!"
               break
             fi
@@ -41,7 +41,7 @@ jobs:
             sleep 10
           done
           # Final check — fail the job if still not healthy
-          curl -sf http://localhost:8000/metrics/ > /dev/null || (echo "Gateway failed to start" && docker compose logs && exit 1)
+          curl -sf http://localhost:8000/api/health > /dev/null || (echo "Gateway failed to start" && docker compose logs && exit 1)
 
       - name: Print service logs (pre-test)
         if: always()

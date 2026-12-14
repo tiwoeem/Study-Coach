@@ -1,16 +1,12 @@
-FROM python:3.12
+FROM python:3.12-slim
 WORKDIR /app
 
-# Install system dependencies required for ZeroMQ
-RUN apt-get update && apt-get install -y gcc g++ libzmq3-dev
+RUN apt-get update && apt-get install -y --no-install-recommends gcc g++ libzmq3-dev && rm -rf /var/lib/apt/lists/*
 
-# Install Python dependencies
 COPY docker/requirements.stt.txt ./requirements.stt.txt
-RUN pip install -r requirements.stt.txt
+RUN pip install --no-cache-dir -r requirements.stt.txt
 
-# Copy application code
-COPY backend/stt_worker.py .
-COPY backend/zmq_security.py .
+COPY backend/ ./backend/
 
 EXPOSE 5555
-CMD ["python", "stt_worker.py", "--port", "5555", "--workers", "4"]
+CMD ["python", "-m", "backend.stt_worker", "--port", "5555", "--workers", "4"]

@@ -696,7 +696,7 @@
         <div class="brand-icon">📊</div>
         <div>
           <h1>Voice AI Prometheus Dashboard</h1>
-          <p>Live M:N Pipeline Telemetry — Silero VAD · ZeroMQ STT · Groq LLM · Edge-TTS</p>
+          <p>Live M:N Pipeline Telemetry — Shared Silero ONNX VAD · CurveZMQ DEALER/ROUTER STT · Groq LLM · Kokoro-82M Local TTS</p>
         </div>
       </div>
 
@@ -766,7 +766,7 @@
 
       <article class="kpi-card" style="--kpi-accent: var(--accent-blue);">
         <div class="kpi-top">
-          <span class="kpi-title">Edge-TTS Synthesis</span>
+          <span class="kpi-title">Kokoro-82M Local TTS</span>
           <span class="kpi-tag" id="tts-count">0 clauses</span>
         </div>
         <div class="kpi-value"><span id="tts-avg">--</span><span class="unit">s</span></div>
@@ -820,7 +820,7 @@
           <span class="legend-val" id="leg-llm">--</span>
         </div>
         <div class="legend-item">
-          <div class="legend-left"><span class="legend-swatch seg-tts"></span><span>Edge-TTS Worker</span></div>
+          <div class="legend-left"><span class="legend-swatch seg-tts"></span><span>Kokoro-82M TTS Worker</span></div>
           <span class="legend-val" id="leg-tts">--</span>
         </div>
       </div>
@@ -1286,6 +1286,7 @@
             label: h.groq_mode === 'dummy' ? 'LLM (Mock)' : 'Groq LLM',
             state: h.groq_configured ? 'ok' : h.groq_mode === 'dummy' ? 'warn' : 'down',
           },
+          { label: `Coord: ${h.coordination_backend || 'sqlite'}`, state: 'ok' },
         ];
 
         const container = document.getElementById('health-badges');
@@ -1305,6 +1306,11 @@
 
       try {
         const response = await fetch('/metrics/', { cache: 'no-store' });
+        if (response.status === 401 || response.status === 403) {
+          pollPill.className = 'poll-pill error';
+          pollText.textContent = `Auth required (${response.status})`;
+          return;
+        }
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const text = await response.text();
 

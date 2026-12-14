@@ -1,113 +1,98 @@
+"""Interactive Terminal Voice Client (Authenticated via Gateway JWT + WS Ticket)."""
+
 import asyncio
-import threading
+import json
+import os
 import queue
 import signal
-import time
 import sys
-import json
-import websockets
-import pyaudio
+import threading
+import time
+import urllib.request
 
-# Audio settings
+import pyaudio
+import websockets
+
 FORMAT = pyaudio.paInt16
 CHANNELS = 1
-IN_RATE = 16000   # Microphone rate (Silero VAD / Whisper)
-OUT_RATE = 24000  # Edge TTS outputs 24kHz audio
+IN_RATE = 16000
+OUT_RATE = 24000
 CHUNK = 2048
 
-# ──────────────────────────────────────────────────
-# TTS Voice Selection — pick one from the list below
-# ──────────────────────────────────────────────────
-# Female voices:
-#   en-US-JennyNeural        (warm, conversational)
-#   en-US-AriaNeural         (professional, clear)
-#   en-US-SaraNeural         (friendly, youthful)
-#   en-GB-SoniaNeural        (British, polished)
-#   en-AU-NatashaNeural      (Australian)
-#   en-IN-NeerjaNeural       (Indian English)
-#
-# Male voices:
-#   en-US-GuyNeural          (casual, natural)
-#   en-US-DavisNeural        (deep, authoritative)
-#   en-US-TonyNeural         (friendly, upbeat)
-#   en-GB-RyanNeural         (British, clear)
-#   en-AU-WilliamNeural      (Australian)
-#   en-IN-PrabhatNeural      (Indian English)
-#
-# Change this to any voice from the list above:
-# Default TTS Voice
-DEFAULT_TTS_VOICE = "en-IN-PrabhatNeural"
-# Default STT Model
-DEFAULT_STT_MODEL = "base.en"
-
-# Cooldown after playback stops before mic re-enables (seconds).
-# Prevents the mic from catching the tail echo of the last TTS chunk.
+DEFAULT_TTS_VOICE = "af_heart"
+DEFAULT_STT_MODEL = "small.en"
 MIC_COOLDOWN_SEC = 0.3
 
-# Thread-safe queues to bridge audio threads <-> async websocket
-mic_queue = queue.Queue(maxsize=100)
-speaker_queue = queue.Queue(maxsize=200)
+BASE_HTTP = os.getenv("GATEWAY_HTTP_URL", "http://localhost:8000").rstrip("/")
+BASE_WS = os.getenv("GATEWAY_WS_URL", "ws://localhost:8000/ws/audio")
 
-# Global shutdown flag
+mic_queue: "queue.Queue[bytes]" = queue.Queue(maxsize=100)
+speaker_queue: "queue.Queue[bytes]" = queue.Queue(maxsize=200)
 shutdown_event = threading.Event()
-
-# Playback gating: when True, the mic thread drops all frames
 is_playing = threading.Event()
 last_playback_time = 0.0
 playback_lock = threading.Lock()
 
 
+def acquire_ws_ticket(role: str = "pro") -> str:
+    """Authenticate against the Gateway and request a single-use WS ticket."""
+    login_req = urllib.request.Request(
+        f"{BASE_HTTP}/api/auth/demo",
+        data=json.dumps({"role": role}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(login_req, timeout=10) as resp:
+        token = json.loads(resp.read().decode("utf-8"))["access_token"]
+
+    ticket_req = urllib.request.Request(
+        f"{BASE_HTTP}/api/auth/ws-ticket",
+        data=b"",
+        headers={"Authorization": f"Bearer {token}"},
+        method="POST",
+    )
+    with urllib.request.urlopen(ticket_req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))["ticket"]
+
+
 def mic_thread_fn(stream_in):
-    """Dedicated thread: reads from the pre-opened mic stream.
-    Drops all frames while TTS audio is playing to prevent feedback loops."""
     global last_playback_time
     print("[Mic Thread] Recording started.")
     try:
         while not shutdown_event.is_set():
             try:
                 data = stream_in.read(CHUNK, exception_on_overflow=False)
-
-                # Gate: drop mic data while speaker is active or during cooldown
                 if is_playing.is_set():
                     continue
                 with playback_lock:
                     if time.monotonic() - last_playback_time < MIC_COOLDOWN_SEC:
                         continue
-
                 mic_queue.put_nowait(data)
             except queue.Full:
                 pass
             except OSError:
                 break
-            except Exception as e:
-                print(f"[Mic Thread] Error: {e}")
+            except Exception as exc:
+                print(f"[Mic Thread] Error: {exc}")
                 break
     finally:
         print("[Mic Thread] Stopped.")
 
 
 def speaker_thread_fn(stream_out):
-    """Dedicated thread: pulls audio bytes from speaker_queue → plays them.
-    Sets the is_playing flag so the mic thread knows to drop frames."""
     global last_playback_time
     print("[Speaker Thread] Playback started.")
     try:
         while not shutdown_event.is_set():
             try:
                 data = speaker_queue.get(timeout=0.1)
-
-                # Signal mic to mute
                 is_playing.set()
                 stream_out.write(data)
-
-                # If queue is now empty, we just finished a burst of playback
                 if speaker_queue.empty():
                     is_playing.clear()
                     with playback_lock:
                         last_playback_time = time.monotonic()
-
             except queue.Empty:
-                # No audio to play — ensure gate is released
                 if is_playing.is_set():
                     is_playing.clear()
                     with playback_lock:
@@ -115,25 +100,36 @@ def speaker_thread_fn(stream_out):
                 continue
             except OSError:
                 break
-            except Exception as e:
-                print(f"[Speaker Thread] Error: {e}")
+            except Exception as exc:
+                print(f"[Speaker Thread] Error: {exc}")
                 break
     finally:
         is_playing.clear()
         print("[Speaker Thread] Stopped.")
 
 
-async def websocket_loop(tts_voice, stt_model):
-    """Async loop: bridges mic_queue → WebSocket → speaker_queue."""
-    uri = "ws://localhost:8000/ws/audio"
-    print(f"Connecting to {uri} ...")
+async def websocket_loop(tts_voice: str, stt_model: str, coach_mode: str, role: str):
+    try:
+        ticket = acquire_ws_ticket(role=role)
+    except Exception as exc:
+        print(f"ERROR: Could not authenticate with Gateway at {BASE_HTTP}: {exc}")
+        shutdown_event.set()
+        return
+
+    uri = f"{BASE_WS}?ticket={ticket}"
+    print(f"Connecting to {BASE_WS} (single-use ticket)...")
 
     try:
         async with websockets.connect(uri) as ws:
-            # Send config as the first message
-            config = json.dumps({"tts_voice": tts_voice, "stt_model": stt_model})
+            config = json.dumps(
+                {
+                    "tts_voice": tts_voice,
+                    "stt_model": stt_model,
+                    "coach_mode": coach_mode,
+                }
+            )
             await ws.send(config)
-            print(f"Connected! Voice: {tts_voice} | STT: {stt_model}")
+            print(f"Connected! Voice: {tts_voice} | STT: {stt_model} | Mode: {coach_mode}")
             print("Start speaking...\n")
 
             async def sender():
@@ -143,7 +139,7 @@ async def websocket_loop(tts_voice, stt_model):
                         await ws.send(data)
                     except queue.Empty:
                         await asyncio.sleep(0.01)
-                    except (websockets.exceptions.ConnectionClosed, websockets.exceptions.ConnectionClosedError):
+                    except websockets.exceptions.ConnectionClosed:
                         print("Server closed connection (sender).")
                         shutdown_event.set()
                         break
@@ -155,16 +151,18 @@ async def websocket_loop(tts_voice, stt_model):
                         if isinstance(data, str):
                             try:
                                 msg = json.loads(data)
-                                if msg["type"] == "vad_triggered":
+                                mtype = msg.get("type")
+                                if mtype == "vad_triggered":
                                     print("\n[VAD] Silence detected. Processing speech...")
-                                elif msg["type"] == "user":
+                                elif mtype == "user":
                                     print(f"[You]: {msg['text']}")
-                                elif msg["type"] == "ai_delta":
-                                    # Print token inline without newline
-                                    sys.stdout.write(msg['text'])
+                                elif mtype == "ai_delta":
+                                    sys.stdout.write(msg["text"])
                                     sys.stdout.flush()
-                                elif msg["type"] == "ai_done":
+                                elif mtype == "ai_done":
                                     print("\n[VAD] Listening...")
+                                elif mtype == "error":
+                                    print(f"\n[Error]: {msg.get('message')}")
                             except json.JSONDecodeError:
                                 pass
                         else:
@@ -173,7 +171,7 @@ async def websocket_loop(tts_voice, stt_model):
                         continue
                     except queue.Full:
                         pass
-                    except (websockets.exceptions.ConnectionClosed, websockets.exceptions.ConnectionClosedError):
+                    except websockets.exceptions.ConnectionClosed:
                         print("\nServer closed connection.")
                         shutdown_event.set()
                         break
@@ -182,8 +180,8 @@ async def websocket_loop(tts_voice, stt_model):
 
     except ConnectionRefusedError:
         print("ERROR: Could not connect. Is uvicorn running on localhost:8000?")
-    except Exception as e:
-        print(f"Connection error: {e}")
+    except Exception as exc:
+        print(f"Connection error: {exc}")
     finally:
         shutdown_event.set()
 
@@ -192,40 +190,55 @@ def main():
     import inquirer
 
     questions = [
-        inquirer.List('model',
-            message="Select STT Model (smaller = faster, larger = more accurate)",
-            choices=[
-                'base.en',
-                'small.en',
-                'medium.en',
-                'distil-large-v3',
-                'large-v3'
-            ],
-            default='base.en'
+        inquirer.List(
+            "role",
+            message="Select Gateway RBAC Demo Role",
+            choices=["student", "pro", "admin"],
+            default="pro",
         ),
-        inquirer.List('voice',
-            message="Select TTS Voice",
+        inquirer.List(
+            "mode",
+            message="Select Coaching Mode",
+            choices=["interview", "socratic", "concept", "quiz"],
+            default="interview",
+        ),
+        inquirer.List(
+            "model",
+            message="Select Local STT Model (student allows <= small.en)",
             choices=[
-                'en-US-JennyNeural (US Female)',
-                'en-US-GuyNeural (US Male)',
-                'en-US-AriaNeural (US Female)',
-                'en-GB-SoniaNeural (UK Female)',
-                'en-GB-RyanNeural (UK Male)',
-                'en-IN-NeerjaNeural (IN Female)',
-                'en-IN-PrabhatNeural (IN Male)'
+                "tiny.en",
+                "base.en",
+                "small.en",
+                "medium.en",
+                "distil-large-v3",
+                "large-v3",
             ],
-            default='en-IN-PrabhatNeural (IN Male)'
-        )
+            default=DEFAULT_STT_MODEL,
+        ),
+        inquirer.List(
+            "voice",
+            message="Select Local Kokoro-82M Neural Voice",
+            choices=[
+                "af_heart (US Female - Warm)",
+                "af_bella (US Female - Crisp)",
+                "af_sarah (US Female - Calm)",
+                "am_fenrir (US Male - Focused)",
+                "am_michael (US Male - Natural)",
+                "bf_emma (UK Female - Articulate)",
+                "bm_george (UK Male - Authoritative)",
+            ],
+            default="af_heart (US Female - Warm)",
+        ),
     ]
     answers = inquirer.prompt(questions)
-    
     if not answers:
         print("Cancelled.")
         return
 
-    # Extract just the ID from the voice choice (before the space)
-    selected_model = answers['model']
-    selected_voice = answers['voice'].split(' ')[0]
+    selected_role = answers["role"]
+    selected_mode = answers["mode"]
+    selected_model = answers["model"]
+    selected_voice = answers["voice"].split(" ")[0]
 
     def handle_signal(sig, frame):
         print("\nShutting down...")
@@ -234,16 +247,23 @@ def main():
     signal.signal(signal.SIGINT, handle_signal)
     signal.signal(signal.SIGTERM, handle_signal)
 
-    # Initialize PyAudio ONCE on the main thread
     p = pyaudio.PyAudio()
-
     try:
-        stream_in = p.open(format=FORMAT, channels=CHANNELS, rate=IN_RATE,
-                           input=True, frames_per_buffer=CHUNK)
-        stream_out = p.open(format=FORMAT, channels=CHANNELS, rate=OUT_RATE,
-                            output=True)
-    except Exception as e:
-        print(f"Failed to open audio devices: {e}")
+        stream_in = p.open(
+            format=FORMAT,
+            channels=CHANNELS,
+            rate=IN_RATE,
+            input=True,
+            frames_per_buffer=CHUNK,
+        )
+        stream_out = p.open(
+            format=FORMAT,
+            channels=CHANNELS,
+            rate=OUT_RATE,
+            output=True,
+        )
+    except Exception as exc:
+        print(f"Failed to open audio devices: {exc}")
         p.terminate()
         return
 
@@ -253,7 +273,7 @@ def main():
     speaker.start()
 
     try:
-        asyncio.run(websocket_loop(selected_voice, selected_model))
+        asyncio.run(websocket_loop(selected_voice, selected_model, selected_mode, selected_role))
     except KeyboardInterrupt:
         pass
     finally:
