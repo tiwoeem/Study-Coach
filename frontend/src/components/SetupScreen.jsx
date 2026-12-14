@@ -7,6 +7,7 @@ import {
   MessageSquareIcon,
   MicIcon,
   PlayIcon,
+  SettingsIcon,
   ShieldIcon,
   Trash2Icon,
   Volume2Icon,
@@ -35,6 +36,7 @@ export default function SetupScreen({
     () => new Set(user?.policy?.allowed_models || ["tiny.en", "base.en", "small.en"]),
     [user]
   );
+  const isAdmin = user?.role === "admin";
 
   const [coachMode, setCoachMode] = useState("interview");
   const [voice, setVoice] = useState("af_heart");
@@ -170,199 +172,80 @@ export default function SetupScreen({
                   Choose Your Interview Coach
                 </h1>
                 <p className="opacity-70 mt-1">
-                  Pick a coaching persona, configure local speech models, and start practicing live.
+                  Pick a coaching mode and start practicing.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleStart(null)}
-              >
-                <ZapIcon className="size-4 mr-1" />
-                Start Voice Session
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  className="btn btn-outline"
+                  onClick={() => onSelectTab?.("settings")}
+                >
+                  <SettingsIcon className="size-4" />
+                  <span>Settings</span>
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => handleStart(null)}
+                >
+                  <ZapIcon className="size-4 mr-1" />
+                  Start Voice Session
+                </button>
+              </div>
             </div>
 
-            {/* Coaching Mode Cards (Matches SyncNow HomePage Card Grid) */}
-            <section className="grid grid-cols-1 md:grid-cols-2 gap-6" aria-label="Coaching personas">
+            {/* Coaching Mode List */}
+            <section
+              className="rounded-2xl bg-base-200 border border-base-300 divide-y divide-base-300 overflow-hidden"
+              aria-label="Coaching modes"
+            >
               {COACH_MODES.map((item) => {
                 const isSelected = coachMode === item.id;
                 return (
                   <div
                     key={item.id}
-                    className={`card bg-base-200 hover:shadow-lg transition-all duration-300 border ${
-                      isSelected ? "border-primary ring-1 ring-primary/40" : "border-base-300"
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setCoachMode(item.id)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setCoachMode(item.id);
+                      }
+                    }}
+                    className={`px-4 py-3.5 flex items-center justify-between gap-3 cursor-pointer transition-colors ${
+                      isSelected ? "bg-primary/10" : "hover:bg-base-300/40"
                     }`}
                   >
-                    <div className="card-body p-5 space-y-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div className="avatar">
-                            <div className="size-12 rounded-full">
-                              <img src={getUserAvatar(item.label)} alt={item.label} />
-                            </div>
-                          </div>
-                          <div>
-                            <h2 className="font-semibold text-lg">{item.label}</h2>
-                            <p className="text-xs opacity-70">{item.focus}</p>
-                          </div>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="avatar shrink-0">
+                        <div className="size-10 rounded-full">
+                          <img src={getUserAvatar(item.label)} alt={item.label} />
                         </div>
-                        <span
-                          className={`badge ${
-                            isSelected ? "badge-primary" : "badge-secondary badge-outline"
-                          } badge-sm font-mono`}
-                        >
-                          {item.badge}
-                        </span>
                       </div>
+                      <h2 className="font-semibold text-base truncate">{item.label}</h2>
+                    </div>
 
-                      <p className="text-sm opacity-75">{item.desc}</p>
-
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          className={`btn btn-sm flex-1 ${
-                            isSelected ? "btn-primary" : "btn-outline"
-                          }`}
-                          onClick={() => setCoachMode(item.id)}
-                        >
-                          {isSelected ? "Selected Mode" : "Select Mode"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost border border-base-content/15"
-                          onClick={() => handleStart(null, item.id)}
-                        >
-                          <PlayIcon className="size-3.5" />
-                          Launch
-                        </button>
-                      </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      {isSelected && (
+                        <span className="badge badge-primary badge-sm">Selected</span>
+                      )}
+                      <button
+                        type="button"
+                        className="btn btn-sm btn-outline gap-1.5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleStart(null, item.id);
+                        }}
+                      >
+                        <PlayIcon className="size-3.5" />
+                        <span>Start</span>
+                      </button>
                     </div>
                   </div>
                 );
               })}
-            </section>
-
-            {/* Voice, STT & Codec Preferences Card (Matches SyncNow OnboardingPage Controls) */}
-            <section className="card bg-base-200 border border-base-300 shadow-sm">
-              <div className="card-body p-6 space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-                      <Volume2Icon className="size-5 text-primary" />
-                      Voice &amp; Recognition Settings
-                    </h2>
-                    <p className="text-sm opacity-70">
-                      Local Kokoro-82M neural synthesis (24 kHz) &amp; Faster-Whisper transcription.
-                    </p>
-                  </div>
-                  <span className="badge badge-outline font-mono text-xs">
-                    Role: {(user?.role || "student").toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="form-control">
-                    <label htmlFor="kokoro-voice-select" className="label">
-                      <span className="label-text font-medium">Coach Voice (Kokoro-82M ONNX)</span>
-                    </label>
-                    <select
-                      id="kokoro-voice-select"
-                      className="select select-bordered w-full"
-                      value={voice}
-                      onChange={(e) => setVoice(e.target.value)}
-                    >
-                      {KOKORO_VOICES.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label} ({v.region} {v.gender}) — {v.style}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-control">
-                    <label htmlFor="stt-model-select" className="label">
-                      <span className="label-text font-medium">
-                        Speech Recognition (Faster-Whisper)
-                      </span>
-                    </label>
-                    <select
-                      id="stt-model-select"
-                      className="select select-bordered w-full"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                    >
-                      {STT_MODELS.map((m) => {
-                        const allowed = allowedSet.has(m.id);
-                        return (
-                          <option key={m.id} value={m.id} disabled={!allowed}>
-                            {m.label} · {m.params} · {m.speed}
-                            {!allowed ? " (Pro/Admin only)" : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
-                  <div className="form-control">
-                    <div className="label">
-                      <label htmlFor="speech-speed" className="label-text font-medium">
-                        Synthesis Speed
-                      </label>
-                      <span className="badge badge-ghost font-mono text-xs">
-                        {speechSpeed.toFixed(2)}×
-                      </span>
-                    </div>
-                    <input
-                      id="speech-speed"
-                      type="range"
-                      min="0.85"
-                      max="1.25"
-                      step="0.05"
-                      value={speechSpeed}
-                      onChange={(e) => setSpeechSpeed(parseFloat(e.target.value))}
-                      className="range range-primary range-sm"
-                    />
-                    <div className="flex justify-between text-[11px] opacity-60 px-1 mt-1 font-mono">
-                      <span>0.85×</span>
-                      <span>1.00×</span>
-                      <span>1.25×</span>
-                    </div>
-                  </div>
-
-                  <fieldset className="form-control">
-                    <legend className="label">
-                      <span className="label-text font-medium">WebSocket Audio Codec</span>
-                    </legend>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {CODECS.map((c) => (
-                        <label
-                          key={c.id}
-                          className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
-                            audioCodec === c.id
-                              ? "border-primary bg-primary/10"
-                              : "border-base-300 bg-base-100 hover:bg-base-300/40"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="audioCodec"
-                            className="radio radio-primary radio-sm"
-                            checked={audioCodec === c.id}
-                            onChange={() => setAudioCodec(c.id)}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold">{c.label}</div>
-                            <div className="text-[11px] opacity-65 font-mono">{c.rate}</div>
-                          </div>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                </div>
-              </div>
             </section>
 
             {/* Recent Saved Conversations */}
@@ -372,7 +255,7 @@ export default function SetupScreen({
                   <div>
                     <h2 className="text-2xl font-bold tracking-tight">Recent Sessions</h2>
                     <p className="text-sm opacity-70">
-                      Resume any prior conversation with full rolling topic context.
+                      Pick up right where you left off.
                     </p>
                   </div>
                   <button
@@ -441,7 +324,7 @@ export default function SetupScreen({
                   Saved Sessions
                 </h1>
                 <p className="opacity-70 mt-1">
-                  SQLite WAL persistent conversations with pinned-topic rolling memory.
+                  Resume any of your previous coaching sessions.
                 </p>
               </div>
               <button type="button" className="btn btn-primary" onClick={() => handleStart(null)}>
@@ -455,8 +338,8 @@ export default function SetupScreen({
                 <BotIcon className="size-10 mx-auto text-primary opacity-75" />
                 <h2 className="font-semibold text-lg">No saved sessions yet</h2>
                 <p className="text-sm opacity-70 max-w-md mx-auto">
-                  Start your first voice or text interview session in the Coach Studio to persist
-                  rolling context and latency telemetry.
+                  Start your first coaching session in Coach Studio to save your conversation
+                  history.
                 </p>
                 <div className="pt-2">
                   <button
@@ -508,8 +391,152 @@ export default function SetupScreen({
           </section>
         )}
 
-        {/* TAB 3: SYSTEM STATUS */}
-        {navTab === "status" && (
+        {/* TAB 3: VOICE & AUDIO SETTINGS */}
+        {navTab === "settings" && (
+          <section className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div>
+                <h1
+                  ref={headingRef}
+                  tabIndex={-1}
+                  className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
+                >
+                  Voice &amp; Audio Settings
+                </h1>
+                <p className="opacity-70 mt-1">
+                  Customize your coach voice, speed, and audio preferences.
+                </p>
+              </div>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => handleStart(null)}
+              >
+                <ZapIcon className="size-4 mr-1" />
+                Start Voice Session
+              </button>
+            </div>
+
+            <div className="card bg-base-200 border border-base-300 shadow-sm">
+              <div className="card-body p-6 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
+                      <Volume2Icon className="size-5 text-primary" />
+                      Voice &amp; Audio
+                    </h2>
+                    <p className="text-sm opacity-70">
+                      Choose how your coach sounds and listens.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="form-control">
+                    <label htmlFor="kokoro-voice-select" className="label">
+                      <span className="label-text font-medium">Coach Voice</span>
+                    </label>
+                    <select
+                      id="kokoro-voice-select"
+                      className="select select-bordered w-full"
+                      value={voice}
+                      onChange={(e) => setVoice(e.target.value)}
+                    >
+                      {KOKORO_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} ({v.region} {v.gender}) — {v.style}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-control">
+                    <label htmlFor="stt-model-select" className="label">
+                      <span className="label-text font-medium">Speech Recognition</span>
+                    </label>
+                    <select
+                      id="stt-model-select"
+                      className="select select-bordered w-full"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                    >
+                      {STT_MODELS.map((m) => {
+                        const allowed = allowedSet.has(m.id);
+                        return (
+                          <option key={m.id} value={m.id} disabled={!allowed}>
+                            {m.label} · {m.speed}
+                            {!allowed ? " (Pro/Admin only)" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+                  <div className="form-control">
+                    <div className="label">
+                      <label htmlFor="speech-speed" className="label-text font-medium">
+                        Speaking Speed
+                      </label>
+                      <span className="badge badge-ghost font-mono text-xs">
+                        {speechSpeed.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      id="speech-speed"
+                      type="range"
+                      min="0.85"
+                      max="1.25"
+                      step="0.05"
+                      value={speechSpeed}
+                      onChange={(e) => setSpeechSpeed(parseFloat(e.target.value))}
+                      className="range range-primary range-sm"
+                    />
+                    <div className="flex justify-between text-[11px] opacity-60 px-1 mt-1 font-mono">
+                      <span>0.85×</span>
+                      <span>1.00×</span>
+                      <span>1.25×</span>
+                    </div>
+                  </div>
+
+                  <fieldset className="form-control">
+                    <legend className="label">
+                      <span className="label-text font-medium">Audio Quality</span>
+                    </legend>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {CODECS.map((c) => (
+                        <label
+                          key={c.id}
+                          className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                            audioCodec === c.id
+                              ? "border-primary bg-primary/10"
+                              : "border-base-300 bg-base-100 hover:bg-base-300/40"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="audioCodec"
+                            className="radio radio-primary radio-sm"
+                            checked={audioCodec === c.id}
+                            onChange={() => setAudioCodec(c.id)}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold">{c.label}</div>
+                            <div className="text-[11px] opacity-65 font-mono">{c.rate}</div>
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: SYSTEM STATUS */}
+        {isAdmin && navTab === "status" && (
           <section className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>

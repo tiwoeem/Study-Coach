@@ -31,7 +31,6 @@ cleanup() {
 }
 trap cleanup EXIT INT TERM
 
-export ENABLE_DEMO_AUTH="${ENABLE_DEMO_AUTH:-true}"
 TTS_PROCESSES="${TTS_PROCESSES:-2}"
 
 echo "Starting Local STT Worker (Faster-Whisper, ZeroMQ :5555)..."

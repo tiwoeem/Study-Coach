@@ -1,24 +1,10 @@
 import { useState } from "react";
-import {
-  AudioWaveform,
-  EyeIcon,
-  EyeOffIcon,
-  LayersIcon,
-  ShieldCheckIcon,
-} from "lucide-react";
-
-const DEMO_ROLES = [
-  { role: "student", label: "Student", hint: "≤ small.en" },
-  { role: "pro", label: "Pro", hint: "All models" },
-  { role: "admin", label: "Admin", hint: "+ Telemetry" },
-];
+import { AudioWaveform, EyeIcon, EyeOffIcon } from "lucide-react";
 
 export default function AuthScreen({
   onAuthenticated,
-  onOpenArch,
   headingRef,
   authMessage,
-  health,
 }) {
   const [mode, setMode] = useState("signin"); // signin | signup
   const [name, setName] = useState("");
@@ -100,28 +86,6 @@ export default function AuthScreen({
     }
   };
 
-  const handleDemoLogin = async (role) => {
-    setFormError("");
-    setSubmitting(true);
-    try {
-      const res = await fetch("/api/auth/demo", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        credentials: "include",
-        body: JSON.stringify({ role }),
-      });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        throw new Error(data.detail || "Demo sign in failed.");
-      }
-      onAuthenticated(data.user);
-    } catch (err) {
-      setFormError(err.message);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
   const switchMode = (nextMode) => {
     setMode(nextMode);
     setFormError("");
@@ -136,16 +100,10 @@ export default function AuthScreen({
       <div className="border border-primary/25 flex flex-col lg:flex-row w-full max-w-5xl mx-auto bg-base-100 rounded-xl shadow-lg overflow-hidden">
         {/* LEFT: FORM SECTION */}
         <div className="w-full lg:w-1/2 p-6 sm:p-8 flex flex-col">
-          <div className="mb-5 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5">
-              <AudioWaveform className="size-9 text-primary" />
-              <span className="text-3xl font-bold font-mono bg-clip-text text-transparent bg-gradient-to-r from-primary to-secondary tracking-wider">
-                StudyCoach
-              </span>
-            </div>
-            <span className="badge badge-outline badge-sm gap-1 font-mono">
-              <ShieldCheckIcon className="size-3.5 text-primary" />
-              JWT
+          <div className="mb-5 flex items-center gap-2.5">
+            <AudioWaveform className="size-9 text-primary" />
+            <span className="text-3xl font-bold font-mono bg-clip-text text-transparent bg-gradient-to-r from-primary to-secondary tracking-wider">
+              StudyCoach
             </span>
           </div>
 
@@ -163,7 +121,7 @@ export default function AuthScreen({
               <p className="text-sm opacity-70">
                 {mode === "signin"
                   ? "Sign in to launch your real-time AI interview & study coach"
-                  : "Join StudyCoach and practice with local neural speech-to-speech"}
+                  : "Join StudyCoach and practice technical interviews and study topics out loud"}
               </p>
             </div>
 
@@ -317,32 +275,6 @@ export default function AuthScreen({
               )}
             </div>
           </form>
-
-          {health?.demo_auth_enabled !== false ? (
-            <div className="mt-5 pt-4 border-t border-base-300">
-              <p className="text-xs font-mono uppercase tracking-wider opacity-60 text-center mb-3">
-                Quick RBAC Demo Access
-              </p>
-              <div className="grid grid-cols-3 gap-2">
-                {DEMO_ROLES.map((item) => (
-                  <button
-                    key={item.role}
-                    type="button"
-                    className="btn btn-outline btn-sm h-auto py-2 flex flex-col gap-0.5 normal-case"
-                    disabled={submitting}
-                    onClick={() => handleDemoLogin(item.role)}
-                  >
-                    <span className="font-semibold text-xs">{item.label}</span>
-                    <span className="text-[10px] opacity-65 font-normal">{item.hint}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          ) : (
-            <p className="text-xs opacity-60 text-center mt-5 pt-4 border-t border-base-300">
-              Demo quick-login disabled (<code>ENABLE_DEMO_AUTH=false</code>).
-            </p>
-          )}
         </div>
 
         {/* RIGHT: ILLUSTRATION SECTION */}
@@ -358,53 +290,13 @@ export default function AuthScreen({
 
             <div className="space-y-2">
               <h2 className="text-xl font-semibold">
-                Practice technical interviews over low-latency voice
+                Practice technical interviews over real-time voice
               </h2>
               <p className="text-sm opacity-75">
-                Shared ONNX Silero VAD, CurveZMQ Faster-Whisper STT, Groq streaming, and local
-                Kokoro-82M neural synthesis.
+                Have natural, hands-free conversations, drill tough concepts, and get instant
+                spoken feedback.
               </p>
             </div>
-
-            <div className="flex flex-wrap justify-center gap-2">
-              <span
-                className={`badge badge-sm ${
-                  health?.gateway === "ok" ? "badge-success" : "badge-ghost"
-                }`}
-              >
-                Gateway
-              </span>
-              <span
-                className={`badge badge-sm ${
-                  health?.vad_loaded ? "badge-success" : "badge-warning"
-                }`}
-              >
-                ONNX VAD
-              </span>
-              <span
-                className={`badge badge-sm ${
-                  health?.stt_worker ? "badge-success" : "badge-error"
-                }`}
-              >
-                Whisper STT
-              </span>
-              <span
-                className={`badge badge-sm ${
-                  health?.tts_worker ? "badge-success" : "badge-error"
-                }`}
-              >
-                Kokoro TTS
-              </span>
-            </div>
-
-            <button
-              type="button"
-              className="btn btn-ghost btn-sm gap-1.5 text-primary"
-              onClick={onOpenArch}
-            >
-              <LayersIcon className="size-4" />
-              <span>Inspect System Architecture</span>
-            </button>
           </div>
         </div>
       </div>

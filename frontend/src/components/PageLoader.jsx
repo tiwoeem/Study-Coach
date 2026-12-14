@@ -1,7 +1,7 @@
 import { LoaderIcon } from "lucide-react";
 import { useThemeStore } from "../store/useThemeStore";
 
-export default function PageLoader({ label = "Verifying Gateway Session..." }) {
+export default function PageLoader({ label = "Loading..." }) {
   const { theme } = useThemeStore();
   return (
     <div

@@ -212,15 +212,15 @@ export const STT_MODELS = [
 ];
 
 export const CODECS = [
-  { id: "pcm16", label: "PCM-16 Studio", rate: "640 kbps", desc: "Uncompressed 16kHz / 24kHz PCM" },
-  { id: "mulaw8", label: "G.711 μ-law", rate: "320 kbps", desc: "2× wire compression · low bandwidth" },
+  { id: "pcm16", label: "High Quality", rate: "Standard", desc: "Clear studio audio" },
+  { id: "mulaw8", label: "Low Bandwidth", rate: "Data Saver", desc: "Uses less bandwidth" },
 ];
 
 export const STARTER_PROMPTS_BY_MODE = {
   interview: [
-    "Grill me on why shared ONNX VAD beats copy.deepcopy",
-    "Ask me about CANCEL frames and deadlines in ZeroMQ",
-    "Challenge my 15m JWT refresh rotation & CSRF defense",
+    "Grill me on designing a distributed rate limiter",
+    "Walk me through database sharding trade-offs",
+    "Challenge my design for a real-time chat system",
   ],
   socratic: [
     "Quiz me on virtual memory page faults",
@@ -228,9 +228,9 @@ export const STARTER_PROMPTS_BY_MODE = {
     "Explain CAP theorem trade-offs with an example",
   ],
   concept: [
-    "Explain why an anti-aliasing FIR filter prevents STT noise",
-    "How does Curve25519 key exchange work conceptually?",
-    "Why does an adaptive EWMA jitter buffer smooth playback?",
+    "How does virtual memory address translation work?",
+    "Explain TLS handshakes from first principles",
+    "Why do B-trees work better than hash indexes for range queries?",
   ],
   quiz: [
     "Start a 5-question OS concurrency rapid-fire drill",

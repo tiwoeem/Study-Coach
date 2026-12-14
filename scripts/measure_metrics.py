@@ -53,10 +53,15 @@ def parse_prometheus(text: str, metric_name: str) -> float:
 
 
 async def get_auth(session: aiohttp.ClientSession) -> tuple[str, str, bool]:
-    """Authenticate as admin (if demo enabled) or register a student user."""
+    """Authenticate as startup admin or fall back to registering a student user."""
     is_admin = True
-    async with session.post(f"{BASE_HTTP}/api/auth/demo", json={"role": "admin"}) as resp:
-        if resp.status == 403:
+    admin_email = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "admin@studycoach.local").strip()
+    admin_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "StudyCoachAdmin!2026").strip()
+    async with session.post(
+        f"{BASE_HTTP}/api/auth/login",
+        json={"email": admin_email, "password": admin_pw},
+    ) as resp:
+        if resp.status == 401:
             is_admin = False
             reg = {
                 "name": "Profiler Client",

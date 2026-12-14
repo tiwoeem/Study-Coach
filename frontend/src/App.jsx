@@ -166,6 +166,7 @@ export default function App() {
     (nextUser) => {
       runViewTransition(() => {
         setAuthMessage("");
+        setArchOpen(false);
         setNavTab("studio");
         setUser(nextUser);
       }, setupHeadingRef);
@@ -185,6 +186,8 @@ export default function App() {
       // Ignore logout network error
     }
     runViewTransition(() => {
+      setArchOpen(false);
+      setNavTab("studio");
       setUser(null);
       setConversations([]);
     }, authHeadingRef);
@@ -206,6 +209,16 @@ export default function App() {
     }, setupHeadingRef);
   }, [endSession, runViewTransition]);
 
+  const isAdmin = user?.role === "admin";
+  const effectiveNavTab = !isAdmin && navTab === "status" ? "studio" : navTab;
+  const handleSelectTab = useCallback(
+    (nextTab) => {
+      if (!isAdmin && nextTab === "status") return;
+      setNavTab(nextTab);
+    },
+    [isAdmin]
+  );
+
   const isInSession = Boolean(user) && (status === "connecting" || status === "connected");
   const workersReady = health ? Boolean(health.stt_worker && health.tts_worker) : null;
 
@@ -218,17 +231,15 @@ export default function App() {
       {!user ? (
         <AuthScreen
           onAuthenticated={handleAuthenticated}
-          onOpenArch={() => setArchOpen(true)}
           headingRef={authHeadingRef}
           authMessage={authMessage}
-          health={health}
         />
       ) : !isInSession ? (
         <Layout
           showSidebar={true}
           user={user}
-          navTab={navTab}
-          onSelectTab={setNavTab}
+          navTab={effectiveNavTab}
+          onSelectTab={handleSelectTab}
           conversationCount={conversations.length}
           workersReady={workersReady}
           isInSession={false}
@@ -237,8 +248,8 @@ export default function App() {
         >
           <SetupScreen
             user={user}
-            navTab={navTab}
-            onSelectTab={setNavTab}
+            navTab={effectiveNavTab}
+            onSelectTab={handleSelectTab}
             conversations={conversations}
             onConversationsChange={setConversations}
             health={health}
@@ -254,8 +265,8 @@ export default function App() {
         <Layout
           showSidebar={false}
           user={user}
-          navTab={navTab}
-          onSelectTab={setNavTab}
+          navTab={effectiveNavTab}
+          onSelectTab={handleSelectTab}
           conversationCount={conversations.length}
           workersReady={workersReady}
           isInSession={true}
@@ -293,7 +304,7 @@ export default function App() {
       )}
 
       <ArchitectureModal
-        open={archOpen}
+        open={archOpen && isAdmin}
         onClose={() => setArchOpen(false)}
         health={health}
       />

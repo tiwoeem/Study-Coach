@@ -97,10 +97,13 @@ ROLE_POLICIES: Dict[str, RolePolicy] = {
     ),
 }
 
-DEMO_ACCOUNTS = (
-    ("student@voiceai.local", "Student Demo", "student"),
-    ("pro@voiceai.local", "Pro Demo", "pro"),
-    ("admin@voiceai.local", "Admin Demo", "admin"),
+DEFAULT_ADMIN_EMAIL = "admin@studycoach.local"
+DEFAULT_ADMIN_PASSWORD = "StudyCoachAdmin!2026"
+DEFAULT_ADMIN_NAME = "Platform Admin"
+LEGACY_DEMO_EMAILS = (
+    "student@voiceai.local",
+    "pro@voiceai.local",
+    "admin@voiceai.local",
 )
 
 
@@ -498,7 +501,6 @@ class AuthManager:
         self,
         db_path: Optional[str] = None,
         redis_url: Optional[str] = None,
-        enable_demo: Optional[bool] = None,
     ) -> None:
         default_db = os.path.join(_PROJECT_ROOT, "data", "voiceai.db")
         self.db_path = db_path or os.getenv("AUTH_DB_PATH", default_db)
@@ -582,50 +584,52 @@ class AuthManager:
         else:
             self._coord = self._sqlite_coord
 
-        if enable_demo is None:
-            app_env = os.getenv("APP_ENV", "development").strip().lower()
-            raw_demo = os.getenv("ENABLE_DEMO_AUTH", "").strip().lower()
-            if raw_demo:
-                enable_demo = raw_demo in ("1", "true", "yes")
-            else:
-                enable_demo = app_env != "production"
-
-        self.demo_enabled = bool(enable_demo)
-        if self.demo_enabled:
-            self._seed_demo_accounts()
-        self._bootstrap_prod_admin()
+        self.admin_email = self._bootstrap_admin()
 
     @property
     def coordination_mode(self) -> str:
         return self._coord.mode
 
-    def _seed_demo_accounts(self) -> None:
-        demo_pw = os.getenv("DEMO_ACCOUNT_PASSWORD", "StudyCoach!2026")
-        with self._db_lock, self._conn:
-            for email, name, role in DEMO_ACCOUNTS:
-                existing = self._conn.execute(
-                    "SELECT id FROM users WHERE email = ?", (email,)
-                ).fetchone()
-                if not existing:
-                    self._conn.execute(
-                        "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, ?, ?)",
-                        (str(uuid.uuid4()), email, name, hash_password(demo_pw), role, time.time()),
-                    )
+    def _bootstrap_admin(self) -> str:
+        raw_email = os.getenv("ADMIN_BOOTSTRAP_EMAIL")
+        raw_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD")
+        raw_name = os.getenv("ADMIN_BOOTSTRAP_NAME")
 
-    def _bootstrap_prod_admin(self) -> None:
-        email = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "").strip().lower()
-        pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "").strip()
-        if not email or len(pw) < 8:
-            return
+        email = (raw_email if raw_email and raw_email.strip() else DEFAULT_ADMIN_EMAIL).strip().lower()
+        if raw_pw is not None and raw_pw.strip():
+            pw = raw_pw.strip()
+            if len(pw) < 8:
+                raise ValueError("ADMIN_BOOTSTRAP_PASSWORD must be at least 8 characters.")
+        else:
+            pw = DEFAULT_ADMIN_PASSWORD
+        name = (raw_name if raw_name and raw_name.strip() else DEFAULT_ADMIN_NAME).strip()
+
         with self._db_lock, self._conn:
+            for legacy_email in LEGACY_DEMO_EMAILS:
+                if legacy_email == email:
+                    continue
+                row = self._conn.execute(
+                    "SELECT id FROM users WHERE email = ?", (legacy_email,)
+                ).fetchone()
+                if row:
+                    self._conn.execute(
+                        "DELETE FROM refresh_tokens WHERE user_id = ?", (row["id"],)
+                    )
+                    self._conn.execute("DELETE FROM users WHERE id = ?", (row["id"],))
+
             existing = self._conn.execute(
-                "SELECT id FROM users WHERE email = ?", (email,)
+                "SELECT id, role FROM users WHERE email = ?", (email,)
             ).fetchone()
             if not existing:
                 self._conn.execute(
                     "INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (?, ?, ?, ?, 'admin', ?)",
-                    (str(uuid.uuid4()), email, "Platform Admin", hash_password(pw), time.time()),
+                    (str(uuid.uuid4()), email, name, hash_password(pw), time.time()),
                 )
+            elif existing["role"] != "admin":
+                self._conn.execute(
+                    "UPDATE users SET role = 'admin' WHERE id = ?", (existing["id"],)
+                )
+        return email
 
     def close(self) -> None:
         with self._db_lock:
@@ -676,22 +680,6 @@ class AuthManager:
             name=row["name"],
             role=row["role"],
         )
-
-    def get_demo_user(self, role: str) -> Optional[AuthUser]:
-        if not self.demo_enabled:
-            return None
-        target_role = (role or "").strip().lower()
-        if target_role not in ROLE_POLICIES:
-            return None
-        email = f"{target_role}@voiceai.local"
-        with self._db_lock:
-            row = self._conn.execute(
-                "SELECT id, email, name, role FROM users WHERE email = ?",
-                (email,),
-            ).fetchone()
-        if not row:
-            return None
-        return AuthUser(id=row["id"], email=row["email"], name=row["name"], role=row["role"])
 
     def get_user_by_id(self, user_id: str) -> Optional[AuthUser]:
         with self._db_lock:

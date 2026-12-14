@@ -133,22 +133,6 @@ async def synthesize_fallback_pcm(session: aiohttp.ClientSession) -> bytes:
     return pcm_16k
 
 
-async def demo_or_register_ticket(session: aiohttp.ClientSession, role: str) -> tuple[str, str]:
-    async with session.post(f"{BASE_HTTP}/api/auth/demo", json={"role": role}) as resp:
-        if resp.status == 403 and role == "student":
-            return await register_and_get_ticket(session, "fallback")
-        resp.raise_for_status()
-        data = await resp.json()
-    token = data["access_token"]
-    async with session.post(
-        f"{BASE_HTTP}/api/auth/ws-ticket",
-        headers={"Authorization": f"Bearer {token}"},
-    ) as resp:
-        resp.raise_for_status()
-        ticket_data = await resp.json()
-    return token, ticket_data["ticket"]
-
-
 async def simulate_normal_client(
     session: aiohttp.ClientSession,
     client_id: int,
@@ -381,11 +365,17 @@ async def fetch_metrics(session: aiohttp.ClientSession) -> None:
         if metrics_tok:
             headers["Authorization"] = f"Bearer {metrics_tok}"
         else:
-            async with session.post(f"{BASE_HTTP}/api/auth/demo", json={"role": "admin"}) as resp:
-                if resp.status == 403:
-                    console.print("[yellow]Skipping /metrics/ scrape (ENABLE_DEMO_AUTH=false and METRICS_BEARER_TOKEN unset).[/yellow]")
+            admin_email = os.getenv("ADMIN_BOOTSTRAP_EMAIL", "admin@studycoach.local").strip()
+            admin_pw = os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "StudyCoachAdmin!2026").strip()
+            async with session.post(
+                f"{BASE_HTTP}/api/auth/login",
+                json={"email": admin_email, "password": admin_pw},
+            ) as resp:
+                if resp.status != 200:
+                    console.print(
+                        "[yellow]Skipping /metrics/ scrape (admin login failed and METRICS_BEARER_TOKEN unset).[/yellow]"
+                    )
                     return
-                resp.raise_for_status()
                 headers["Authorization"] = f"Bearer {(await resp.json())['access_token']}"
 
         async with session.get(METRICS_URL, headers=headers) as resp:

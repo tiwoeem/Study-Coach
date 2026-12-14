@@ -34,11 +34,13 @@ last_playback_time = 0.0
 playback_lock = threading.Lock()
 
 
-def acquire_ws_ticket(role: str = "pro") -> str:
+def acquire_ws_ticket(email: str | None = None, password: str | None = None) -> str:
     """Authenticate against the Gateway and request a single-use WS ticket."""
+    login_email = email or os.getenv("VOICEAI_EMAIL") or os.getenv("ADMIN_BOOTSTRAP_EMAIL", "admin@studycoach.local")
+    login_pw = password or os.getenv("VOICEAI_PASSWORD") or os.getenv("ADMIN_BOOTSTRAP_PASSWORD", "StudyCoachAdmin!2026")
     login_req = urllib.request.Request(
-        f"{BASE_HTTP}/api/auth/demo",
-        data=json.dumps({"role": role}).encode("utf-8"),
+        f"{BASE_HTTP}/api/auth/login",
+        data=json.dumps({"email": login_email, "password": login_pw}).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="POST",
     )
@@ -108,9 +110,9 @@ def speaker_thread_fn(stream_out):
         print("[Speaker Thread] Stopped.")
 
 
-async def websocket_loop(tts_voice: str, stt_model: str, coach_mode: str, role: str):
+async def websocket_loop(tts_voice: str, stt_model: str, coach_mode: str):
     try:
-        ticket = acquire_ws_ticket(role=role)
+        ticket = acquire_ws_ticket()
     except Exception as exc:
         print(f"ERROR: Could not authenticate with Gateway at {BASE_HTTP}: {exc}")
         shutdown_event.set()
@@ -191,12 +193,6 @@ def main():
 
     questions = [
         inquirer.List(
-            "role",
-            message="Select Gateway RBAC Demo Role",
-            choices=["student", "pro", "admin"],
-            default="pro",
-        ),
-        inquirer.List(
             "mode",
             message="Select Coaching Mode",
             choices=["interview", "socratic", "concept", "quiz"],
@@ -235,7 +231,6 @@ def main():
         print("Cancelled.")
         return
 
-    selected_role = answers["role"]
     selected_mode = answers["mode"]
     selected_model = answers["model"]
     selected_voice = answers["voice"].split(" ")[0]
@@ -273,7 +268,7 @@ def main():
     speaker.start()
 
     try:
-        asyncio.run(websocket_loop(selected_voice, selected_model, selected_mode, selected_role))
+        asyncio.run(websocket_loop(selected_voice, selected_model, selected_mode))
     except KeyboardInterrupt:
         pass
     finally:
