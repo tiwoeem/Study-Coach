@@ -1,9 +1,11 @@
 """Hardened M:N Concurrency, Kokoro-82M, AuthN/RBAC, Frame-Cap & Resume Test Suite."""
 
+import array
 import asyncio
 import json
 import os
 import re
+import sys
 import time
 import uuid
 
@@ -41,6 +43,41 @@ def load_pcm_payload(path: str = DEFAULT_PCM_PATH) -> bytes:
         return f.read()
 
 
+def downsample_24k_to_16k_pcm16(pcm_24k: bytes) -> bytes:
+    """Linearly downsample 24 kHz signed 16-bit little-endian PCM to 16 kHz."""
+    even_len = len(pcm_24k) - (len(pcm_24k) % 2)
+    if even_len <= 0:
+        return b""
+
+    samples_in = array.array("h")
+    samples_in.frombytes(pcm_24k[:even_len])
+    if sys.byteorder != "little":
+        samples_in.byteswap()
+
+    in_count = len(samples_in)
+    out_count = int(in_count / 1.5)
+    if out_count <= 0:
+        return b""
+
+    samples_out = array.array("h")
+    last_idx = in_count - 1
+    for i in range(out_count):
+        src_pos = i * 1.5
+        lo = int(src_pos)
+        hi = min(lo + 1, last_idx)
+        frac = src_pos - lo
+        val = int(round(samples_in[lo] * (1.0 - frac) + samples_in[hi] * frac))
+        if val < -32768:
+            val = -32768
+        elif val > 32767:
+            val = 32767
+        samples_out.append(val)
+
+    if sys.byteorder != "little":
+        samples_out.byteswap()
+    return samples_out.tobytes()
+
+
 async def register_and_get_ticket(session: aiohttp.ClientSession, tag: str) -> tuple[str, str]:
     """Register an isolated tenant user (student role) and issue a single-use WS ticket."""
     email = f"loadtest_{tag}_{uuid.uuid4().hex[:8]}@voiceai.local"
@@ -61,6 +98,39 @@ async def register_and_get_ticket(session: aiohttp.ClientSession, tag: str) -> t
         resp.raise_for_status()
         ticket_data = await resp.json()
     return token, ticket_data["ticket"]
+
+
+async def synthesize_fallback_pcm(session: aiohttp.ClientSession) -> bytes:
+    """Synthesize a 16 kHz speech payload via local Kokoro TTS when no .pcm fixture is present."""
+    _, ticket = await register_and_get_ticket(session, "bootstrap")
+    pcm_24k = bytearray()
+    async with websockets.connect(f"{BASE_WS}?ticket={ticket}") as ws:
+        await ws.send(json.dumps({"tts_voice": TTS_VOICE, "stt_model": STT_MODEL}))
+        await ws.send(
+            json.dumps(
+                {
+                    "type": "user_text",
+                    "text": "Hello, explain consistent hashing in distributed systems.",
+                }
+            )
+        )
+        deadline = time.time() + RESPONSE_TIMEOUT
+        while time.time() < deadline:
+            remaining = max(0.5, deadline - time.time())
+            msg = await asyncio.wait_for(ws.recv(), timeout=remaining)
+            if isinstance(msg, bytes):
+                pcm_24k.extend(msg)
+            else:
+                ev = json.loads(msg)
+                if ev.get("type") == "tts_done":
+                    break
+                if ev.get("type") == "error":
+                    raise RuntimeError(f"Fallback TTS failed: {ev.get('message')}")
+
+    pcm_16k = downsample_24k_to_16k_pcm16(bytes(pcm_24k))
+    if not pcm_16k:
+        raise RuntimeError("Fallback TTS produced zero PCM audio bytes.")
+    return pcm_16k
 
 
 async def demo_or_register_ticket(session: aiohttp.ClientSession, role: str) -> tuple[str, str]:
@@ -347,11 +417,23 @@ async def fetch_metrics(session: aiohttp.ClientSession) -> None:
 
 async def main() -> None:
     console.print("[bold green]Starting Hardened M:N Load & Security Test Suite...[/bold green]")
-    audio_bytes = load_pcm_payload()
-    console.print(f"Loaded local PCM payload ({len(audio_bytes)} bytes, {len(audio_bytes)/32000:.2f}s).")
 
     connector = aiohttp.TCPConnector(limit=max(24, NUM_CLIENTS * 2))
     async with aiohttp.ClientSession(connector=connector) as session:
+        if os.path.isfile(DEFAULT_PCM_PATH) or os.getenv("TEST_PCM_PATH"):
+            audio_bytes = load_pcm_payload()
+            console.print(
+                f"Loaded local PCM payload ({len(audio_bytes)} bytes, {len(audio_bytes)/32000:.2f}s)."
+            )
+        else:
+            console.print(
+                f"[yellow]Sample PCM payload not found at {DEFAULT_PCM_PATH}; synthesizing fallback speech via Kokoro TTS...[/yellow]"
+            )
+            audio_bytes = await synthesize_fallback_pcm(session)
+            console.print(
+                f"Synthesized fallback PCM payload ({len(audio_bytes)} bytes, {len(audio_bytes)/32000:.2f}s)."
+            )
+
         tasks = [
             simulate_normal_client(session, i, audio_bytes)
             for i in range(1, NUM_CLIENTS + 1)
