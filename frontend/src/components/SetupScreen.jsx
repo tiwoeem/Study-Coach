@@ -115,10 +115,31 @@ export default function SetupScreen({
   ];
 
   const hasOfflineWorkers = health && (!health.stt_worker || !health.tts_worker);
+  const isInsecureContext = typeof window !== "undefined" && !window.isSecureContext;
+  const localhostUrl =
+    isInsecureContext &&
+    window.location.protocol === "http:" &&
+    window.location.hostname === "0.0.0.0"
+      ? `http://localhost:${window.location.port || "8000"}${window.location.pathname}${window.location.search}`
+      : null;
 
   return (
     <div className="p-4 sm:p-6 lg:p-8">
       <div className="container mx-auto max-w-6xl space-y-10">
+        {isInsecureContext && (
+          <div className="alert alert-warning shadow-sm" role="alert">
+            <span>
+              {localhostUrl
+                ? "Microphone access is blocked by browsers on http://0.0.0.0 because it is not a secure context. Switch to localhost to enable voice capture."
+                : `Microphone access requires HTTPS or http://localhost (current origin: ${window.location.origin}).`}
+            </span>
+            {localhostUrl && (
+              <a href={localhostUrl} className="btn btn-primary btn-xs">
+                Open {localhostUrl}
+              </a>
+            )}
+          </div>
+        )}
         {error && (
           <div className="alert alert-error shadow-sm" role="alert">
             <span>{error}</span>

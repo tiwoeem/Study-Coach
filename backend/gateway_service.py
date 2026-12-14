@@ -25,7 +25,7 @@ from urllib.parse import urlparse
 import zmq
 import zmq.asyncio
 from fastapi import FastAPI, HTTPException, Request, Response, WebSocket, WebSocketDisconnect
-from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse
 from groq import AsyncGroq
 from prometheus_client import CollectorRegistry, Counter, Gauge, Histogram, make_asgi_app, multiprocess
 from pydantic import BaseModel
@@ -468,7 +468,19 @@ def _find_public_asset(filename: str) -> Optional[FileResponse]:
 
 
 @app.get("/", response_class=HTMLResponse)
-async def get_index():
+async def get_index(request: Request):
+    accept = request.headers.get("accept", "").lower()
+    host_header = request.headers.get("host", "")
+    parsed_host = urlparse(f"//{host_header}") if host_header else None
+    if (
+        "text/html" in accept
+        and request.url.scheme == "http"
+        and parsed_host is not None
+        and parsed_host.hostname == "0.0.0.0"
+    ):
+        port_suffix = f":{parsed_host.port}" if parsed_host.port else ""
+        query_suffix = f"?{request.url.query}" if request.url.query else ""
+        return RedirectResponse(url=f"http://localhost{port_suffix}/{query_suffix}", status_code=307)
     frontend_dir = get_frontend_dir()
     if frontend_dir:
         return FileResponse(os.path.join(frontend_dir, "index.html"), media_type="text/html")

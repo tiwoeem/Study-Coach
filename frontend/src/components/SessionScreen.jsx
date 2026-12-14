@@ -42,6 +42,7 @@ export default function SessionScreen({
   analyserRef,
   isMuted,
   micAvailable,
+  micIssue,
   error,
   captureEngine,
   vadStateBytes,
@@ -51,6 +52,7 @@ export default function SessionScreen({
   activeConversationId,
   sessionConfig,
   onToggleMute,
+  onRetryMic,
   onInterrupt,
   onToggleAutoBargeIn,
   onSendText,
@@ -297,16 +299,32 @@ export default function SessionScreen({
         <div className="px-4 sm:px-6 pt-3 shrink-0">
           <div className="alert alert-error py-2.5 text-sm" role="alert">
             <span>{error}</span>
-            {onDismissError && (
-              <button
-                type="button"
-                className="btn btn-ghost btn-xs"
-                onClick={onDismissError}
-                aria-label="Dismiss error"
-              >
-                Dismiss
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {!micAvailable && micIssue?.localhostUrl && (
+                <a href={micIssue.localhostUrl} className="btn btn-primary btn-xs">
+                  Open localhost
+                </a>
+              )}
+              {!micAvailable && !micIssue?.localhostUrl && onRetryMic && (
+                <button
+                  type="button"
+                  className="btn btn-primary btn-xs"
+                  onClick={onRetryMic}
+                >
+                  Enable Mic
+                </button>
+              )}
+              {onDismissError && (
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-xs"
+                  onClick={onDismissError}
+                  aria-label="Dismiss error"
+                >
+                  Dismiss
+                </button>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -461,16 +479,34 @@ export default function SessionScreen({
             <div className="p-3 space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    className={`btn btn-sm gap-1.5 ${isMuted ? "btn-warning" : "btn-outline"}`}
-                    onClick={onToggleMute}
-                    disabled={!micAvailable || status !== "connected"}
-                    title="Shortcut: M"
-                  >
-                    {isMuted ? <MicOffIcon className="size-4" /> : <MicIcon className="size-4" />}
-                    <span>{isMuted ? "Unmute (M)" : "Mute (M)"}</span>
-                  </button>
+                  {!micAvailable && status === "connected" ? (
+                    micIssue?.localhostUrl ? (
+                      <a href={micIssue.localhostUrl} className="btn btn-warning btn-sm gap-1.5">
+                        <MicIcon className="size-4" />
+                        <span>Open localhost for Mic</span>
+                      </a>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-warning btn-sm gap-1.5"
+                        onClick={onRetryMic}
+                      >
+                        <MicIcon className="size-4" />
+                        <span>Enable Mic</span>
+                      </button>
+                    )
+                  ) : (
+                    <button
+                      type="button"
+                      className={`btn btn-sm gap-1.5 ${isMuted ? "btn-warning" : "btn-outline"}`}
+                      onClick={onToggleMute}
+                      disabled={!micAvailable || status !== "connected"}
+                      title="Shortcut: M"
+                    >
+                      {isMuted ? <MicOffIcon className="size-4" /> : <MicIcon className="size-4" />}
+                      <span>{isMuted ? "Unmute (M)" : "Mute (M)"}</span>
+                    </button>
+                  )}
 
                   <button
                     type="button"

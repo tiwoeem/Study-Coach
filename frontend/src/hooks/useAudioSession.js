@@ -73,6 +73,133 @@ function computeFloatRms(buf) {
   return Math.sqrt(sum / Math.max(1, buf.length));
 }
 
+function requestMicStream() {
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    const err = new Error('Microphone API unavailable in this browser context.');
+    err.code =
+      typeof window !== 'undefined' && !window.isSecureContext
+        ? 'INSECURE_CONTEXT'
+        : 'UNSUPPORTED_BROWSER';
+    return Promise.reject(err);
+  }
+  return navigator.mediaDevices
+    .getUserMedia({
+      audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
+    })
+    .catch((err) => {
+      if (
+        err?.name === 'OverconstrainedError' ||
+        err?.name === 'ConstraintNotSatisfiedError' ||
+        err?.name === 'TypeError'
+      ) {
+        return navigator.mediaDevices.getUserMedia({ audio: true });
+      }
+      throw err;
+    });
+}
+
+async function describeMicError(err) {
+  const localhostUrl =
+    typeof window !== 'undefined' &&
+    window.location.protocol === 'http:' &&
+    window.location.hostname === '0.0.0.0'
+      ? `http://localhost:${window.location.port || '8000'}${window.location.pathname}${window.location.search}`
+      : null;
+
+  let permState = null;
+  try {
+    if (typeof navigator !== 'undefined' && navigator.permissions?.query) {
+      const status = await navigator.permissions.query({ name: 'microphone' });
+      permState = status?.state || null;
+    }
+  } catch {
+    // Permissions API may reject 'microphone' in some browsers
+  }
+
+  if (err?.code === 'INSECURE_CONTEXT' || (typeof window !== 'undefined' && !window.isSecureContext)) {
+    if (localhostUrl) {
+      return {
+        code: 'INSECURE_CONTEXT',
+        localhostUrl,
+        message: `Microphone is disabled on http://0.0.0.0 because browsers require localhost or HTTPS. Open ${localhostUrl} instead.`,
+      };
+    }
+    return {
+      code: 'INSECURE_CONTEXT',
+      localhostUrl: null,
+      message: `Microphone requires HTTPS or http://localhost. This origin (${window.location.origin}) is not a secure context — you can still type prompts below.`,
+    };
+  }
+
+  if (err?.code === 'UNSUPPORTED_BROWSER') {
+    return {
+      code: 'UNSUPPORTED_BROWSER',
+      localhostUrl: null,
+      message:
+        'This browser does not expose navigator.mediaDevices.getUserMedia — you can still type prompts below.',
+    };
+  }
+
+  if (err?.name === 'NotAllowedError' || err?.name === 'PermissionDeniedError') {
+    if (/system/i.test(err?.message || '')) {
+      return {
+        code: 'SYSTEM_DENIED',
+        localhostUrl: null,
+        message:
+          'Microphone blocked by OS privacy settings (macOS: System Settings → Privacy & Security → Microphone → enable your browser, then restart it). You can still type prompts below.',
+      };
+    }
+    if (permState === 'denied') {
+      return {
+        code: 'PERMISSION_DENIED',
+        localhostUrl: null,
+        message:
+          'Microphone permission is blocked for this site (the browser will not re-prompt until changed). Click the tune/lock icon in the address bar, allow Microphone, then click Enable Mic.',
+      };
+    }
+    return {
+      code: 'PERMISSION_DENIED',
+      localhostUrl: null,
+      message: `Microphone permission denied (${err?.message || err?.name}). Allow Microphone in your browser address bar or OS settings, then click Enable Mic.`,
+    };
+  }
+
+  if (err?.name === 'NotFoundError' || err?.name === 'DevicesNotFoundError') {
+    return {
+      code: 'NOT_FOUND',
+      localhostUrl: null,
+      message:
+        'No microphone input device detected. Connect/enable a microphone in system audio settings and click Enable Mic.',
+    };
+  }
+
+  if (
+    err?.name === 'NotReadableError' ||
+    err?.name === 'TrackStartError' ||
+    err?.name === 'AbortError'
+  ) {
+    return {
+      code: 'HARDWARE_BUSY',
+      localhostUrl: null,
+      message: `Microphone could not be opened (${err?.message || err?.name}). Close any other app exclusively holding the mic and click Enable Mic.`,
+    };
+  }
+
+  if (err?.name === 'SecurityError') {
+    return {
+      code: 'SECURITY_ERROR',
+      localhostUrl,
+      message: `Microphone blocked by browser security policy (${err?.message || 'SecurityError'}).`,
+    };
+  }
+
+  return {
+    code: 'MIC_ERROR',
+    localhostUrl,
+    message: `Microphone unavailable (${err?.name || 'Error'}${err?.message ? `: ${err.message}` : ''}) — you can still type prompts below.`,
+  };
+}
+
 export default function useAudioSession({ onAuthExpired } = {}) {
   const [status, setStatus] = useState('idle');
   const [pipeline, setPipeline] = useState('listening');
@@ -80,6 +207,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
   const [currentAiText, setCurrentAiText] = useState('');
   const [isMuted, setIsMuted] = useState(false);
   const [micAvailable, setMicAvailable] = useState(true);
+  const [micIssue, setMicIssue] = useState(null);
   const [error, setError] = useState(null);
   const [captureEngine, setCaptureEngine] = useState('AudioWorklet');
   const [vadStateBytes, setVadStateBytes] = useState(1280);
@@ -99,8 +227,11 @@ export default function useAudioSession({ onAuthExpired } = {}) {
   const audioCtxRef = useRef(null);
   const analyserRef = useRef(null);
   const micStreamRef = useRef(null);
+  const micSourceRef = useRef(null);
   const workletNodeRef = useRef(null);
   const scriptProcRef = useRef(null);
+  const sessionSeqRef = useRef(0);
+  const workletLoadedCtxRef = useRef(new WeakSet());
   const sendBufferRef = useRef(new Float32Array(0));
   const isPlayingRef = useRef(false);
   const isTurnActiveRef = useRef(false);
@@ -166,6 +297,14 @@ export default function useAudioSession({ onAuthExpired } = {}) {
       scriptProcRef.current.onaudioprocess = null;
       scriptProcRef.current.disconnect();
       scriptProcRef.current = null;
+    }
+    if (micSourceRef.current) {
+      try {
+        micSourceRef.current.disconnect();
+      } catch {
+        // Ignore disconnect error
+      }
+      micSourceRef.current = null;
     }
     if (micStreamRef.current) {
       micStreamRef.current.getTracks().forEach((t) => t.stop());
@@ -473,6 +612,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
 
   const endSession = useCallback(() => {
     intentionalCloseRef.current = true;
+    sessionSeqRef.current += 1;
     cleanupSessionResources();
 
     if (wsRef.current) {
@@ -487,6 +627,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
     isMutedRef.current = false;
     setIsMuted(false);
     setMicAvailable(true);
+    setMicIssue(null);
     setStatus('idle');
     setPipeline('listening');
   }, [cleanupSessionResources]);
@@ -540,6 +681,105 @@ export default function useAudioSession({ onAuthExpired } = {}) {
     return res;
   }, []);
 
+  const attachMicStream = useCallback(
+    async (stream, ctx, ws, audioCodec, sessionSeq) => {
+      if (
+        intentionalCloseRef.current ||
+        sessionSeqRef.current !== sessionSeq ||
+        wsRef.current !== ws ||
+        audioCtxRef.current !== ctx ||
+        ctx.state === 'closed'
+      ) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+
+      stopMic();
+      micStreamRef.current = stream;
+
+      const micSource = ctx.createMediaStreamSource(stream);
+      micSourceRef.current = micSource;
+      if (analyserRef.current) {
+        micSource.connect(analyserRef.current);
+      }
+
+      const silentSink = ctx.createGain();
+      silentSink.gain.value = 0;
+      silentSink.connect(ctx.destination);
+
+      let usedWorklet = false;
+      if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+        try {
+          if (!workletLoadedCtxRef.current.has(ctx)) {
+            await ctx.audioWorklet.addModule('/pcm-capture-worklet.js');
+            workletLoadedCtxRef.current.add(ctx);
+          }
+          if (
+            intentionalCloseRef.current ||
+            sessionSeqRef.current !== sessionSeq ||
+            wsRef.current !== ws ||
+            audioCtxRef.current !== ctx ||
+            ctx.state === 'closed'
+          ) {
+            stopMic();
+            return false;
+          }
+          const workletNode = new AudioWorkletNode(ctx, 'pcm-capture-processor');
+          workletNodeRef.current = workletNode;
+          workletNode.port.postMessage({ type: 'config', codec: audioCodec });
+          workletNode.port.onmessage = (evt) => {
+            if (evt.data?.pcm) {
+              handlePcmFrame(evt.data.pcm, evt.data.rms || 0);
+            }
+          };
+          micSource.connect(workletNode);
+          workletNode.connect(silentSink);
+          setCaptureEngine('AudioWorklet + FIR');
+          usedWorklet = true;
+        } catch (workletErr) {
+          console.warn('AudioWorklet unavailable, falling back to ScriptProcessor:', workletErr);
+        }
+      }
+
+      if (!usedWorklet) {
+        const scriptProc = ctx.createScriptProcessor(4096, 1, 1);
+        scriptProcRef.current = scriptProc;
+        micSource.connect(scriptProc);
+        scriptProc.connect(silentSink);
+
+        const nativeSr = ctx.sampleRate;
+        const targetSamples = CHUNK_BYTES / 2;
+
+        scriptProc.onaudioprocess = (e) => {
+          if (e.outputBuffer) {
+            for (let i = 0; i < e.outputBuffer.numberOfChannels; i++) {
+              e.outputBuffer.getChannelData(i).fill(0);
+            }
+          }
+          const input = e.inputBuffer.getChannelData(0);
+          const rms = computeFloatRms(input);
+          const downsampled = downsample(input, nativeSr, SAMPLE_RATE_IN);
+
+          const prev = sendBufferRef.current;
+          const merged = new Float32Array(prev.length + downsampled.length);
+          merged.set(prev);
+          merged.set(downsampled, prev.length);
+          sendBufferRef.current = merged;
+
+          while (sendBufferRef.current.length >= targetSamples) {
+            const chunk = sendBufferRef.current.slice(0, targetSamples);
+            sendBufferRef.current = sendBufferRef.current.slice(targetSamples);
+            handlePcmFrame(float32ToWirePcm(chunk, audioCodec), rms);
+          }
+        };
+        setCaptureEngine('ScriptProcessor');
+      }
+
+      return true;
+    },
+    [handlePcmFrame, stopMic]
+  );
+
   const startSession = useCallback(
     async ({
       voice,
@@ -553,6 +793,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
         endSession();
       }
 
+      const sessionSeq = ++sessionSeqRef.current;
       intentionalCloseRef.current = false;
       isMutedRef.current = false;
       activeCodecRef.current = audioCodec;
@@ -561,6 +802,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
       setAdaptiveJitterMs(18);
       setIsMuted(false);
       setMicAvailable(true);
+      setMicIssue(null);
       setError(null);
       setStatus('connecting');
       setMessages([]);
@@ -570,27 +812,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
       setSessionConfig({ voice, model, coachMode, speechSpeed, audioCodec });
       currentAiTextRef.current = '';
 
-      let ticket = '';
-      try {
-        const res = await fetchTicketWithRefresh();
-        if (res.status === 401) {
-          setStatus('idle');
-          setError('Session expired. Please sign in again.');
-          onAuthExpired?.();
-          return;
-        }
-        if (!res.ok) {
-          const data = await res.json().catch(() => ({}));
-          throw new Error(data.detail || 'Could not acquire WebSocket ticket.');
-        }
-        const data = await res.json();
-        ticket = data.ticket;
-      } catch (err) {
-        setStatus('error');
-        setError(err.message || 'Authentication handshake failed.');
-        return;
-      }
-
+      // Initiate AudioContext and microphone permission synchronously within the click gesture
       const ctx = new (window.AudioContext || window.webkitAudioContext)();
       audioCtxRef.current = ctx;
       const analyser = ctx.createAnalyser();
@@ -603,7 +825,47 @@ export default function useAudioSession({ onAuthExpired } = {}) {
       masterGainRef.current = masterGain;
 
       if (ctx.state === 'suspended') {
-        await ctx.resume();
+        ctx.resume().catch(() => {});
+      }
+
+      const micPromise = requestMicStream().then(
+        (stream) => ({ stream, error: null }),
+        (err) => ({ stream: null, error: err })
+      );
+
+      let ticket = '';
+      try {
+        const res = await fetchTicketWithRefresh();
+        if (sessionSeqRef.current !== sessionSeq || intentionalCloseRef.current) {
+          micPromise.then(({ stream }) => stream?.getTracks().forEach((t) => t.stop()));
+          return;
+        }
+        if (res.status === 401) {
+          cleanupSessionResources();
+          micPromise.then(({ stream }) => stream?.getTracks().forEach((t) => t.stop()));
+          setStatus('idle');
+          setError('Session expired. Please sign in again.');
+          onAuthExpired?.();
+          return;
+        }
+        if (!res.ok) {
+          const data = await res.json().catch(() => ({}));
+          throw new Error(data.detail || 'Could not acquire WebSocket ticket.');
+        }
+        const data = await res.json();
+        ticket = data.ticket;
+      } catch (err) {
+        cleanupSessionResources();
+        micPromise.then(({ stream }) => stream?.getTracks().forEach((t) => t.stop()));
+        if (sessionSeqRef.current !== sessionSeq || intentionalCloseRef.current) return;
+        setStatus('error');
+        setError(err.message || 'Authentication handshake failed.');
+        return;
+      }
+
+      if (sessionSeqRef.current !== sessionSeq || intentionalCloseRef.current) {
+        micPromise.then(({ stream }) => stream?.getTracks().forEach((t) => t.stop()));
+        return;
       }
 
       const proto = location.protocol === 'https:' ? 'wss' : 'ws';
@@ -654,105 +916,99 @@ export default function useAudioSession({ onAuthExpired } = {}) {
         }
       };
 
-      try {
-        if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-          throw new Error('Microphone API unavailable in this browser context.');
-        }
-        const stream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, channelCount: 1 },
-        });
+      const micResult = await micPromise;
+      if (
+        intentionalCloseRef.current ||
+        sessionSeqRef.current !== sessionSeq ||
+        wsRef.current !== ws
+      ) {
+        micResult.stream?.getTracks().forEach((t) => t.stop());
+        return;
+      }
 
-        if (intentionalCloseRef.current || wsRef.current !== ws) {
-          stream.getTracks().forEach((t) => t.stop());
-          return;
-        }
-
-        micStreamRef.current = stream;
-        const micSource = ctx.createMediaStreamSource(stream);
-        micSource.connect(analyser);
-
-        const silentSink = ctx.createGain();
-        silentSink.gain.value = 0;
-        silentSink.connect(ctx.destination);
-
-        let usedWorklet = false;
-        if (ctx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
-          try {
-            await ctx.audioWorklet.addModule('/pcm-capture-worklet.js');
-            if (intentionalCloseRef.current || wsRef.current !== ws) {
-              stream.getTracks().forEach((t) => t.stop());
-              return;
-            }
-            const workletNode = new AudioWorkletNode(ctx, 'pcm-capture-processor');
-            workletNodeRef.current = workletNode;
-            workletNode.port.postMessage({ type: 'config', codec: audioCodec });
-            workletNode.port.onmessage = (evt) => {
-              if (evt.data?.pcm) {
-                handlePcmFrame(evt.data.pcm, evt.data.rms || 0);
-              }
-            };
-            micSource.connect(workletNode);
-            workletNode.connect(silentSink);
-            setCaptureEngine('AudioWorklet + FIR');
-            usedWorklet = true;
-          } catch (workletErr) {
-            console.warn('AudioWorklet unavailable, falling back to ScriptProcessor:', workletErr);
-          }
-        }
-
-        if (!usedWorklet) {
-          const scriptProc = ctx.createScriptProcessor(4096, 1, 1);
-          scriptProcRef.current = scriptProc;
-          micSource.connect(scriptProc);
-          scriptProc.connect(silentSink);
-
-          const nativeSr = ctx.sampleRate;
-          const targetSamples = CHUNK_BYTES / 2;
-
-          scriptProc.onaudioprocess = (e) => {
-            if (e.outputBuffer) {
-              for (let i = 0; i < e.outputBuffer.numberOfChannels; i++) {
-                e.outputBuffer.getChannelData(i).fill(0);
-              }
-            }
-            const input = e.inputBuffer.getChannelData(0);
-            const rms = computeFloatRms(input);
-            const downsampled = downsample(input, nativeSr, SAMPLE_RATE_IN);
-
-            const prev = sendBufferRef.current;
-            const merged = new Float32Array(prev.length + downsampled.length);
-            merged.set(prev);
-            merged.set(downsampled, prev.length);
-            sendBufferRef.current = merged;
-
-            while (sendBufferRef.current.length >= targetSamples) {
-              const chunk = sendBufferRef.current.slice(0, targetSamples);
-              sendBufferRef.current = sendBufferRef.current.slice(targetSamples);
-              handlePcmFrame(float32ToWirePcm(chunk, audioCodec), rms);
-            }
-          };
-          setCaptureEngine('ScriptProcessor');
-        }
-      } catch (err) {
+      const applyMicFailure = async (err) => {
         console.warn('Mic setup warning:', err);
+        const issue = await describeMicError(err);
+        if (intentionalCloseRef.current || sessionSeqRef.current !== sessionSeq) return;
         setMicAvailable(false);
+        setMicIssue(issue);
         setCaptureEngine('Text Only');
         isMutedRef.current = true;
         setIsMuted(true);
-        setPipeline('muted');
-        setError('Microphone unavailable or permission denied — you can still type prompts below.');
+        if (!isTurnActiveRef.current && !isPlayingRef.current) {
+          setPipeline('muted');
+        }
+        setError(issue.message);
+      };
+
+      if (micResult.error) {
+        await applyMicFailure(micResult.error);
+        return;
+      }
+
+      try {
+        await attachMicStream(micResult.stream, ctx, ws, audioCodec, sessionSeq);
+      } catch (err) {
+        micResult.stream?.getTracks().forEach((t) => t.stop());
+        await applyMicFailure(err);
       }
     },
     [
+      attachMicStream,
       cleanupSessionResources,
       endSession,
       fetchTicketWithRefresh,
-      handlePcmFrame,
       handleTextMessage,
       onAuthExpired,
       playAudioChunk,
     ]
   );
+
+  const retryMicrophone = useCallback(async () => {
+    const ws = wsRef.current;
+    if (!ws) return;
+
+    let ctx = audioCtxRef.current;
+    if (!ctx || ctx.state === 'closed') {
+      ctx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCtxRef.current = ctx;
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 2048;
+      analyserRef.current = analyser;
+      const masterGain = ctx.createGain();
+      masterGain.gain.value = 0;
+      masterGain.connect(ctx.destination);
+      masterGainRef.current = masterGain;
+    }
+
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
+
+    const sessionSeq = sessionSeqRef.current;
+    const micPromise = requestMicStream();
+
+    try {
+      const stream = await micPromise;
+      const attached = await attachMicStream(stream, ctx, ws, activeCodecRef.current, sessionSeq);
+      if (!attached) return;
+      setMicAvailable(true);
+      setMicIssue(null);
+      setError(null);
+      isMutedRef.current = false;
+      setIsMuted(false);
+      if (!isTurnActiveRef.current && !isPlayingRef.current) {
+        setPipeline('listening');
+      }
+    } catch (err) {
+      console.warn('Mic retry warning:', err);
+      const issue = await describeMicError(err);
+      if (intentionalCloseRef.current || sessionSeqRef.current !== sessionSeq) return;
+      setMicAvailable(false);
+      setMicIssue(issue);
+      setError(issue.message);
+    }
+  }, [attachMicStream]);
 
   const toggleMute = useCallback(() => {
     if (!micAvailable) return;
@@ -802,6 +1058,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
     analyserRef,
     isMuted,
     micAvailable,
+    micIssue,
     error,
     captureEngine,
     vadStateBytes,
@@ -813,6 +1070,7 @@ export default function useAudioSession({ onAuthExpired } = {}) {
     startSession,
     endSession,
     toggleMute,
+    retryMicrophone,
     interruptTurn,
     setAutoBargeIn,
     sendTextMessage,

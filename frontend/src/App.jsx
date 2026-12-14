@@ -59,6 +59,7 @@ export default function App() {
     analyserRef,
     isMuted,
     micAvailable,
+    micIssue,
     error,
     captureEngine,
     vadStateBytes,
@@ -70,6 +71,7 @@ export default function App() {
     startSession,
     endSession,
     toggleMute,
+    retryMicrophone,
     interruptTurn,
     setAutoBargeIn,
     sendTextMessage,
@@ -190,11 +192,12 @@ export default function App() {
 
   const handleStart = useCallback(
     (config) => {
-      runViewTransition(() => {
-        startSession(config);
-      }, sessionHeadingRef);
+      startSession(config);
+      requestAnimationFrame(() => {
+        sessionHeadingRef.current?.focus({ preventScroll: true });
+      });
     },
-    [runViewTransition, startSession]
+    [startSession]
   );
 
   const handleEnd = useCallback(() => {
@@ -268,6 +271,7 @@ export default function App() {
             analyserRef={analyserRef}
             isMuted={isMuted}
             micAvailable={micAvailable}
+            micIssue={micIssue}
             error={error}
             captureEngine={captureEngine}
             vadStateBytes={vadStateBytes}
@@ -277,6 +281,7 @@ export default function App() {
             activeConversationId={activeConversationId}
             sessionConfig={sessionConfig}
             onToggleMute={toggleMute}
+            onRetryMic={retryMicrophone}
             onInterrupt={interruptTurn}
             onToggleAutoBargeIn={setAutoBargeIn}
             onSendText={sendTextMessage}
