@@ -10,9 +10,10 @@ else
   PYTHON="$(command -v python3)"
 fi
 
-if [ ! -f "$ROOT_DIR/.env" ] && [ -z "${GROQ_API_KEY:-}" ]; then
+LLM_MODE="${LLM_PROVIDER:-cloud}"
+if [ ! -f "$ROOT_DIR/.env" ] && [ -z "${GROQ_API_KEY:-}" ] && [ "$LLM_MODE" != "local" ] && [ "$LLM_MODE" != "ollama" ]; then
   echo "WARNING: No .env file found and GROQ_API_KEY is not exported."
-  echo "Copy .env.example to .env and add your GROQ_API_KEY before starting a live session."
+  echo "Copy .env.example to .env and add your GROQ_API_KEY (or set LLM_PROVIDER=local) before starting a live session."
 fi
 
 if [ ! -f "$ROOT_DIR/frontend/dist/index.html" ]; then

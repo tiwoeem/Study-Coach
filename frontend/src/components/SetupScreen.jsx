@@ -161,13 +161,23 @@ export default function SetupScreen({
       state: healthError ? "offline" : health?.tts_worker ? "online" : health ? "offline" : "checking",
     },
     {
-      label: health?.groq_mode === "dummy" ? "LLM (Mock Mode)" : "Groq Streaming LLM",
-      detail: health?.groq_model || "openai/gpt-oss-20b",
+      label:
+        health?.llm_mode === "dummy" || health?.groq_mode === "dummy"
+          ? "LLM (Mock Mode)"
+          : health?.llm_provider === "local"
+            ? "Local LLM (Ollama)"
+            : "Groq Streaming LLM",
+      detail:
+        health?.llm_provider === "local" && health?.llm_configured && !health?.llm_model_available
+          ? `${health?.llm_model || "qwen3:4b"} (not pulled)`
+          : health?.llm_model || health?.groq_model || "openai/gpt-oss-20b",
       state: healthError
         ? "offline"
-        : health?.groq_configured
-          ? "online"
-          : health?.groq_mode === "dummy"
+        : health?.llm_configured || health?.groq_configured
+          ? health?.llm_provider === "local" && health?.llm_model_available === false
+            ? "warn"
+            : "online"
+          : health?.llm_mode === "dummy" || health?.groq_mode === "dummy"
             ? "warn"
             : health
               ? "offline"

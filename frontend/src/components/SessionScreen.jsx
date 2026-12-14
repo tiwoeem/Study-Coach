@@ -207,6 +207,7 @@ export default function SessionScreen({
     ? sessionConfig.starterPrompts
     : [];
   const hasMessages = messages.length > 0 || currentAiText;
+  const coachName = sessionConfig?.coachName || sessionConfig?.coachMode || "Study Coach";
 
   const pipelineStages = [
     {
@@ -223,8 +224,8 @@ export default function SessionScreen({
     },
     {
       id: "llm",
-      label: "Groq + ClauseChunker",
-      meta: sessionConfig?.coachMode,
+      label: "LLM + ClauseChunker",
+      meta: coachName,
       active: pipeline === "thinking",
     },
     {
@@ -240,8 +241,6 @@ export default function SessionScreen({
       (latestMetrics.llm_ttft_ms || 0) +
       (latestMetrics.tts_first_ms || 0)
     : 0;
-
-  const coachName = sessionConfig?.coachName || sessionConfig?.coachMode || "Study Coach";
 
   return (
     <div className="h-[calc(100dvh-4rem)] flex flex-col bg-base-100">
@@ -655,7 +654,7 @@ export default function SessionScreen({
                         </span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="opacity-65">Groq TTFT</span>
+                        <span className="opacity-65">LLM TTFT</span>
                         <span>{formatDurationMs(latestMetrics.llm_ttft_ms)}</span>
                       </div>
                       <div className="flex justify-between">
