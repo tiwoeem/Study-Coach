@@ -2,25 +2,26 @@ import { useState, useEffect, useMemo } from "react";
 import {
   ActivityIcon,
   BotIcon,
-  HistoryIcon,
   LayersIcon,
-  MessageSquareIcon,
-  MicIcon,
+  PencilIcon,
   PlayIcon,
+  PlusIcon,
   ShieldIcon,
   Trash2Icon,
   Volume2Icon,
-  ZapIcon,
 } from "lucide-react";
 import toast from "react-hot-toast";
-import { COACH_MODES, CODECS, KOKORO_VOICES, STT_MODELS } from "../constants";
+import { CODECS, KOKORO_VOICES, STT_MODELS } from "../constants";
 import { csrfHeaders } from "../hooks/useAudioSession";
 import { getUserAvatar } from "../lib/avatars";
+import CoachModal from "./CoachModal";
 
 export default function SetupScreen({
   user,
   navTab = "studio",
   onSelectTab,
+  coaches = [],
+  onCoachesChange,
   conversations = [],
   onConversationsChange,
   health,
@@ -35,12 +36,14 @@ export default function SetupScreen({
     () => new Set(user?.policy?.allowed_models || ["tiny.en", "base.en", "small.en"]),
     [user]
   );
+  const isAdmin = user?.role === "admin";
 
-  const [coachMode, setCoachMode] = useState("interview");
   const [voice, setVoice] = useState("af_heart");
   const [speechSpeed, setSpeechSpeed] = useState(1.0);
   const [model, setModel] = useState("small.en");
   const [audioCodec, setAudioCodec] = useState("pcm16");
+  const [modalOpen, setModalOpen] = useState(false);
+  const [editingCoach, setEditingCoach] = useState(null);
 
   useEffect(() => {
     if (!allowedSet.has(model)) {
@@ -48,16 +51,74 @@ export default function SetupScreen({
     }
   }, [allowedSet, model]);
 
-  const handleStart = (conversationId = null, overrideMode = null) => {
+  const handleStartCoach = (coach, conversationId = null) => {
     onDismissError?.();
     onStart({
-      voice,
+      coachId: coach.id,
+      coachName: coach.name,
+      systemPrompt: coach.system_prompt,
+      starterPrompts: coach.starter_prompts || [],
+      voice: coach.voice || voice,
+      speechSpeed: typeof coach.speech_speed === "number" ? coach.speech_speed : speechSpeed,
       model,
-      coachMode: overrideMode || coachMode,
-      speechSpeed,
       audioCodec,
       conversationId,
     });
+  };
+
+  const handleResumeConv = (conv) => {
+    onDismissError?.();
+    const matched = coaches.find((c) => c.name === conv.coach_mode);
+    if (matched) {
+      handleStartCoach(matched, conv.id);
+      return;
+    }
+    onStart({
+      coachMode: conv.coach_mode,
+      coachName: conv.coach_mode,
+      voice,
+      speechSpeed,
+      model,
+      audioCodec,
+      conversationId: conv.id,
+    });
+  };
+
+  const handleDeleteCoach = async (coach) => {
+    try {
+      const res = await fetch(`/api/coaches/${encodeURIComponent(coach.id)}`, {
+        method: "DELETE",
+        credentials: "include",
+        headers: csrfHeaders(),
+      });
+      if (res.ok) {
+        onCoachesChange?.((prev) => prev.filter((c) => c.id !== coach.id));
+        toast.success(`Removed "${coach.name}"`);
+      } else {
+        toast.error("Could not delete study coach.");
+      }
+    } catch {
+      toast.error("Failed to delete study coach.");
+    }
+  };
+
+  const handleSavedCoach = (savedCoach, isEdit) => {
+    onCoachesChange?.((prev) => {
+      if (isEdit) {
+        return prev.map((c) => (c.id === savedCoach.id ? savedCoach : c));
+      }
+      return [...prev, savedCoach];
+    });
+  };
+
+  const openCreateCoach = () => {
+    setEditingCoach(null);
+    setModalOpen(true);
+  };
+
+  const openEditCoach = (coach) => {
+    setEditingCoach(coach);
+    setModalOpen(true);
   };
 
   const handleDeleteConv = async (convId, title) => {
@@ -167,262 +228,85 @@ export default function SetupScreen({
                   tabIndex={-1}
                   className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
                 >
-                  Choose Your Interview Coach
+                  Your Study Coaches
                 </h1>
                 <p className="opacity-70 mt-1">
-                  Pick a coaching persona, configure local speech models, and start practicing live.
+                  Create custom coaches with your own prompts and start practicing.
                 </p>
               </div>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => handleStart(null)}
-              >
-                <ZapIcon className="size-4 mr-1" />
-                Start Voice Session
+              <button type="button" className="btn btn-primary gap-1.5" onClick={openCreateCoach}>
+                <PlusIcon className="size-4" />
+                <span>New Coach</span>
               </button>
             </div>
 
-            {/* Coaching Mode Cards (Matches SyncNow HomePage Card Grid) */}
-            <section className="grid grid-cols-1 md:grid-cols-2 gap-6" aria-label="Coaching personas">
-              {COACH_MODES.map((item) => {
-                const isSelected = coachMode === item.id;
-                return (
-                  <div
-                    key={item.id}
-                    className={`card bg-base-200 hover:shadow-lg transition-all duration-300 border ${
-                      isSelected ? "border-primary ring-1 ring-primary/40" : "border-base-300"
-                    }`}
-                  >
-                    <div className="card-body p-5 space-y-4">
-                      <div className="flex items-center justify-between gap-3">
-                        <div className="flex items-center gap-3">
-                          <div className="avatar">
-                            <div className="size-12 rounded-full">
-                              <img src={getUserAvatar(item.label)} alt={item.label} />
-                            </div>
-                          </div>
-                          <div>
-                            <h2 className="font-semibold text-lg">{item.label}</h2>
-                            <p className="text-xs opacity-70">{item.focus}</p>
-                          </div>
-                        </div>
-                        <span
-                          className={`badge ${
-                            isSelected ? "badge-primary" : "badge-secondary badge-outline"
-                          } badge-sm font-mono`}
-                        >
-                          {item.badge}
-                        </span>
-                      </div>
-
-                      <p className="text-sm opacity-75">{item.desc}</p>
-
-                      <div className="flex gap-2 pt-1">
-                        <button
-                          type="button"
-                          className={`btn btn-sm flex-1 ${
-                            isSelected ? "btn-primary" : "btn-outline"
-                          }`}
-                          onClick={() => setCoachMode(item.id)}
-                        >
-                          {isSelected ? "Selected Mode" : "Select Mode"}
-                        </button>
-                        <button
-                          type="button"
-                          className="btn btn-sm btn-ghost border border-base-content/15"
-                          onClick={() => handleStart(null, item.id)}
-                        >
-                          <PlayIcon className="size-3.5" />
-                          Launch
-                        </button>
-                      </div>
-                    </div>
-                  </div>
-                );
-              })}
-            </section>
-
-            {/* Voice, STT & Codec Preferences Card (Matches SyncNow OnboardingPage Controls) */}
-            <section className="card bg-base-200 border border-base-300 shadow-sm">
-              <div className="card-body p-6 space-y-6">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                  <div>
-                    <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
-                      <Volume2Icon className="size-5 text-primary" />
-                      Voice &amp; Recognition Settings
-                    </h2>
-                    <p className="text-sm opacity-70">
-                      Local Kokoro-82M neural synthesis (24 kHz) &amp; Faster-Whisper transcription.
-                    </p>
-                  </div>
-                  <span className="badge badge-outline font-mono text-xs">
-                    Role: {(user?.role || "student").toUpperCase()}
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
-                  <div className="form-control">
-                    <label htmlFor="kokoro-voice-select" className="label">
-                      <span className="label-text font-medium">Coach Voice (Kokoro-82M ONNX)</span>
-                    </label>
-                    <select
-                      id="kokoro-voice-select"
-                      className="select select-bordered w-full"
-                      value={voice}
-                      onChange={(e) => setVoice(e.target.value)}
-                    >
-                      {KOKORO_VOICES.map((v) => (
-                        <option key={v.id} value={v.id}>
-                          {v.label} ({v.region} {v.gender}) — {v.style}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div className="form-control">
-                    <label htmlFor="stt-model-select" className="label">
-                      <span className="label-text font-medium">
-                        Speech Recognition (Faster-Whisper)
-                      </span>
-                    </label>
-                    <select
-                      id="stt-model-select"
-                      className="select select-bordered w-full"
-                      value={model}
-                      onChange={(e) => setModel(e.target.value)}
-                    >
-                      {STT_MODELS.map((m) => {
-                        const allowed = allowedSet.has(m.id);
-                        return (
-                          <option key={m.id} value={m.id} disabled={!allowed}>
-                            {m.label} · {m.params} · {m.speed}
-                            {!allowed ? " (Pro/Admin only)" : ""}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
-                  <div className="form-control">
-                    <div className="label">
-                      <label htmlFor="speech-speed" className="label-text font-medium">
-                        Synthesis Speed
-                      </label>
-                      <span className="badge badge-ghost font-mono text-xs">
-                        {speechSpeed.toFixed(2)}×
-                      </span>
-                    </div>
-                    <input
-                      id="speech-speed"
-                      type="range"
-                      min="0.85"
-                      max="1.25"
-                      step="0.05"
-                      value={speechSpeed}
-                      onChange={(e) => setSpeechSpeed(parseFloat(e.target.value))}
-                      className="range range-primary range-sm"
-                    />
-                    <div className="flex justify-between text-[11px] opacity-60 px-1 mt-1 font-mono">
-                      <span>0.85×</span>
-                      <span>1.00×</span>
-                      <span>1.25×</span>
-                    </div>
-                  </div>
-
-                  <fieldset className="form-control">
-                    <legend className="label">
-                      <span className="label-text font-medium">WebSocket Audio Codec</span>
-                    </legend>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                      {CODECS.map((c) => (
-                        <label
-                          key={c.id}
-                          className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
-                            audioCodec === c.id
-                              ? "border-primary bg-primary/10"
-                              : "border-base-300 bg-base-100 hover:bg-base-300/40"
-                          }`}
-                        >
-                          <input
-                            type="radio"
-                            name="audioCodec"
-                            className="radio radio-primary radio-sm"
-                            checked={audioCodec === c.id}
-                            onChange={() => setAudioCodec(c.id)}
-                          />
-                          <div className="min-w-0">
-                            <div className="text-xs font-semibold">{c.label}</div>
-                            <div className="text-[11px] opacity-65 font-mono">{c.rate}</div>
-                          </div>
-                        </label>
-                      ))}
-                    </div>
-                  </fieldset>
-                </div>
-              </div>
-            </section>
-
-            {/* Recent Saved Conversations */}
-            {conversations.length > 0 && (
-              <section className="space-y-4">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h2 className="text-2xl font-bold tracking-tight">Recent Sessions</h2>
-                    <p className="text-sm opacity-70">
-                      Resume any prior conversation with full rolling topic context.
-                    </p>
-                  </div>
+            {coaches.length === 0 ? (
+              <div className="card bg-base-200 border border-base-300 p-10 text-center space-y-3">
+                <BotIcon className="size-10 mx-auto text-primary opacity-75" />
+                <h2 className="font-semibold text-lg">No study coaches yet</h2>
+                <p className="text-sm opacity-70 max-w-md mx-auto">
+                  Create your first coach with a custom name, system prompt, and voice to begin.
+                </p>
+                <div className="pt-1">
                   <button
                     type="button"
-                    className="btn btn-outline btn-sm"
-                    onClick={() => onSelectTab?.("history")}
+                    className="btn btn-primary btn-sm gap-1.5"
+                    onClick={openCreateCoach}
                   >
-                    <HistoryIcon className="size-4 mr-1" />
-                    View All ({conversations.length})
+                    <PlusIcon className="size-4" />
+                    <span>Create Study Coach</span>
                   </button>
                 </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {conversations.slice(0, 3).map((conv) => (
-                    <div
-                      key={conv.id}
-                      className="card bg-base-200 border border-base-300 hover:shadow-md transition-shadow"
-                    >
-                      <div className="card-body p-4 space-y-3">
-                        <div className="flex items-start justify-between gap-2">
-                          <h3 className="font-semibold line-clamp-1">{conv.title}</h3>
-                          <span className="badge badge-secondary badge-sm shrink-0">
-                            {conv.coach_mode}
-                          </span>
-                        </div>
-                        <p className="text-xs opacity-70">
-                          {conv.message_count} stored messages
-                        </p>
-                        <div className="flex gap-2">
-                          <button
-                            type="button"
-                            className="btn btn-outline btn-sm flex-1"
-                            onClick={() => handleStart(conv.id, conv.coach_mode)}
-                          >
-                            <MessageSquareIcon className="size-3.5" />
-                            Resume
-                          </button>
-                          <button
-                            type="button"
-                            className="btn btn-ghost btn-sm text-error"
-                            onClick={() => handleDeleteConv(conv.id, conv.title)}
-                            aria-label={`Delete ${conv.title}`}
-                          >
-                            <Trash2Icon className="size-4" />
-                          </button>
+              </div>
+            ) : (
+              <section
+                className="rounded-2xl bg-base-200 border border-base-300 divide-y divide-base-300 overflow-hidden"
+                aria-label="Study coaches"
+              >
+                {coaches.map((coach) => (
+                  <div
+                    key={coach.id}
+                    className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-base-300/30 transition-colors"
+                  >
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="avatar shrink-0">
+                        <div className="size-10 rounded-full">
+                          <img src={getUserAvatar(coach.name)} alt={coach.name} />
                         </div>
                       </div>
+                      <h2 className="font-semibold text-base truncate">{coach.name}</h2>
                     </div>
-                  ))}
-                </div>
+
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-square"
+                        onClick={() => openEditCoach(coach)}
+                        aria-label={`Edit ${coach.name}`}
+                        title="Edit coach"
+                      >
+                        <PencilIcon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-ghost btn-sm btn-square text-error"
+                        onClick={() => handleDeleteCoach(coach)}
+                        aria-label={`Delete ${coach.name}`}
+                        title="Delete coach"
+                      >
+                        <Trash2Icon className="size-4" />
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm gap-1.5"
+                        onClick={() => handleStartCoach(coach)}
+                      >
+                        <PlayIcon className="size-3.5" />
+                        <span>Start</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
               </section>
             )}
           </>
@@ -441,12 +325,15 @@ export default function SetupScreen({
                   Saved Sessions
                 </h1>
                 <p className="opacity-70 mt-1">
-                  SQLite WAL persistent conversations with pinned-topic rolling memory.
+                  Resume any of your previous coaching sessions.
                 </p>
               </div>
-              <button type="button" className="btn btn-primary" onClick={() => handleStart(null)}>
-                <MicIcon className="size-4 mr-1" />
-                New Session
+              <button
+                type="button"
+                className="btn btn-outline"
+                onClick={() => onSelectTab?.("studio")}
+              >
+                Go to Coaches
               </button>
             </div>
 
@@ -455,8 +342,8 @@ export default function SetupScreen({
                 <BotIcon className="size-10 mx-auto text-primary opacity-75" />
                 <h2 className="font-semibold text-lg">No saved sessions yet</h2>
                 <p className="text-sm opacity-70 max-w-md mx-auto">
-                  Start your first voice or text interview session in the Coach Studio to persist
-                  rolling context and latency telemetry.
+                  Start your first coaching session in Coach Studio to save your conversation
+                  history.
                 </p>
                 <div className="pt-2">
                   <button
@@ -487,7 +374,7 @@ export default function SetupScreen({
                         <button
                           type="button"
                           className="btn btn-primary btn-sm flex-1"
-                          onClick={() => handleStart(conv.id, conv.coach_mode)}
+                          onClick={() => handleResumeConv(conv)}
                         >
                           Resume Session
                         </button>
@@ -508,8 +395,142 @@ export default function SetupScreen({
           </section>
         )}
 
-        {/* TAB 3: SYSTEM STATUS */}
-        {navTab === "status" && (
+        {/* TAB 3: VOICE & AUDIO SETTINGS */}
+        {navTab === "settings" && (
+          <section className="space-y-6">
+            <div>
+              <h1
+                ref={headingRef}
+                tabIndex={-1}
+                className="text-2xl sm:text-3xl font-bold tracking-tight focus:outline-none"
+              >
+                Voice &amp; Audio Settings
+              </h1>
+              <p className="opacity-70 mt-1">
+                Customize default voice, speed, speech recognition, and audio quality.
+              </p>
+            </div>
+
+            <div className="card bg-base-200 border border-base-300 shadow-sm">
+              <div className="card-body p-6 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xl font-bold tracking-tight flex items-center gap-2">
+                      <Volume2Icon className="size-5 text-primary" />
+                      Voice &amp; Audio
+                    </h2>
+                    <p className="text-sm opacity-70">
+                      Choose how your coach sounds and listens.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div className="form-control">
+                    <label htmlFor="kokoro-voice-select" className="label">
+                      <span className="label-text font-medium">Coach Voice</span>
+                    </label>
+                    <select
+                      id="kokoro-voice-select"
+                      className="select select-bordered w-full"
+                      value={voice}
+                      onChange={(e) => setVoice(e.target.value)}
+                    >
+                      {KOKORO_VOICES.map((v) => (
+                        <option key={v.id} value={v.id}>
+                          {v.label} ({v.region} {v.gender}) — {v.style}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-control">
+                    <label htmlFor="stt-model-select" className="label">
+                      <span className="label-text font-medium">Speech Recognition</span>
+                    </label>
+                    <select
+                      id="stt-model-select"
+                      className="select select-bordered w-full"
+                      value={model}
+                      onChange={(e) => setModel(e.target.value)}
+                    >
+                      {STT_MODELS.map((m) => {
+                        const allowed = allowedSet.has(m.id);
+                        return (
+                          <option key={m.id} value={m.id} disabled={!allowed}>
+                            {m.label} · {m.speed}
+                            {!allowed ? " (Pro/Admin only)" : ""}
+                          </option>
+                        );
+                      })}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5 items-center">
+                  <div className="form-control">
+                    <div className="label">
+                      <label htmlFor="speech-speed" className="label-text font-medium">
+                        Speaking Speed
+                      </label>
+                      <span className="badge badge-ghost font-mono text-xs">
+                        {speechSpeed.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      id="speech-speed"
+                      type="range"
+                      min="0.85"
+                      max="1.25"
+                      step="0.05"
+                      value={speechSpeed}
+                      onChange={(e) => setSpeechSpeed(parseFloat(e.target.value))}
+                      className="range range-primary range-sm"
+                    />
+                    <div className="flex justify-between text-[11px] opacity-60 px-1 mt-1 font-mono">
+                      <span>0.85×</span>
+                      <span>1.00×</span>
+                      <span>1.25×</span>
+                    </div>
+                  </div>
+
+                  <fieldset className="form-control">
+                    <legend className="label">
+                      <span className="label-text font-medium">Audio Quality</span>
+                    </legend>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                      {CODECS.map((c) => (
+                        <label
+                          key={c.id}
+                          className={`flex items-center gap-2.5 p-3 rounded-xl border cursor-pointer transition-colors ${
+                            audioCodec === c.id
+                              ? "border-primary bg-primary/10"
+                              : "border-base-300 bg-base-100 hover:bg-base-300/40"
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="audioCodec"
+                            className="radio radio-primary radio-sm"
+                            checked={audioCodec === c.id}
+                            onChange={() => setAudioCodec(c.id)}
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-semibold">{c.label}</div>
+                            <div className="text-[11px] opacity-65 font-mono">{c.rate}</div>
+                          </div>
+                        </label>
+                      ))}
+                    </div>
+                  </fieldset>
+                </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* TAB 4: SYSTEM STATUS */}
+        {isAdmin && navTab === "status" && (
           <section className="space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -626,6 +647,15 @@ export default function SetupScreen({
           </section>
         )}
       </div>
+
+      <CoachModal
+        open={modalOpen}
+        coach={editingCoach}
+        defaultVoice={voice}
+        defaultSpeed={speechSpeed}
+        onClose={() => setModalOpen(false)}
+        onSaved={handleSavedCoach}
+      />
     </div>
   );
 }

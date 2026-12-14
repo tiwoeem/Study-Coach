@@ -21,7 +21,6 @@ services:
       - "STT_WORKER_ADDR=tcp://stt-worker:5555"
       - "TTS_WORKER_ADDR=tcp://tts-worker:5556"
       - "REDIS_URL=redis://redis:6379/0"
-      - "ENABLE_DEMO_AUTH=${ENABLE_DEMO_AUTH:-true}"
       - "ZMQ_SERVER_PUBLIC_KEY=${ZMQ_SERVER_PUBLIC_KEY:-7c?Ey-Bs]kT9Z%NF5cD8MCQ^KT/0-3d#<6S3Hjuy}"
       - "ZMQ_CLIENT_PUBLIC_KEY=${ZMQ_CLIENT_PUBLIC_KEY:-w>HBhXY.2nR[*-iiEWg<L1u#QqBt{ho@0wImTfL8}"
       - "ZMQ_CLIENT_SECRET_KEY=${ZMQ_CLIENT_SECRET_KEY:-@@-HJW5vc15b)XP3<PQ&Q:1jarEIIfYrpDHZdKfw}"

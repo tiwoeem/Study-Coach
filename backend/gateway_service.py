@@ -3,7 +3,7 @@
 - Shared stateless ONNX Silero VAD (1,280 B/conn) + 448ms endpointing
 - Multi-endpoint Least-Inflight CurveZMQ DEALER->ROUTER + deadlines + CANCEL
 - Redis / Atomic SQLite WAL coordination + 15m JWTs + Refresh rotation + CSRF
-- Non-blocking offloaded scrypt + IP rate limiting + ENABLE_DEMO_AUTH gate
+- Non-blocking offloaded scrypt + IP rate limiting + startup admin bootstrap
 - Optional G.711 mulaw8 compression + Abbreviation-safe ClauseChunker
 - Resumable SQLite conversations + rolling digest + end-to-end trace_id
 """
@@ -226,7 +226,7 @@ async def lifespan(_app: FastAPI):
     stt_multiplexer = ZmqDealerMultiplexer(zmq_context, STT_WORKER_ADDR, name="stt")
     tts_multiplexer = ZmqDealerMultiplexer(zmq_context, TTS_WORKER_ADDR, name="tts")
     print(
-        f"Gateway ready (coord={auth_manager.coordination_mode}, demo_auth={auth_manager.demo_enabled})."
+        f"Gateway ready (coord={auth_manager.coordination_mode}, admin={auth_manager.admin_email})."
     )
 
     try:
@@ -258,12 +258,16 @@ class LoginPayload(BaseModel):
     password: str
 
 
-class DemoPayload(BaseModel):
-    role: str
-
-
 class RefreshPayload(BaseModel):
     refresh_token: Optional[str] = None
+
+
+class CoachPayload(BaseModel):
+    name: str
+    system_prompt: str
+    voice: str = "af_heart"
+    speech_speed: float = 1.0
+    starter_prompts: List[str] = []
 
 
 def _extract_bearer_token(auth_header: Optional[str]) -> Optional[str]:
@@ -581,36 +585,6 @@ async def login(payload: LoginPayload, request: Request):
     return resp
 
 
-@app.post("/api/auth/demo")
-async def login_demo(payload: DemoPayload, request: Request):
-    assert auth_manager is not None
-    if not auth_manager.demo_enabled:
-        auth_events_metric.labels(event="demo", outcome="disabled").inc()
-        raise HTTPException(
-            status_code=403,
-            detail="Demo authentication is disabled. Set ENABLE_DEMO_AUTH=true for local demos.",
-        )
-    user = await asyncio.to_thread(auth_manager.get_demo_user, payload.role)
-    if not user:
-        auth_events_metric.labels(event="demo", outcome="invalid").inc()
-        raise HTTPException(
-            status_code=400, detail="Unknown demo role. Choose student, pro, or admin."
-        )
-
-    access_token = auth_manager.create_access_token(user)
-    refresh_token = await asyncio.to_thread(auth_manager.issue_refresh_token, user.id)
-    auth_events_metric.labels(event="demo", outcome="ok").inc()
-    resp = JSONResponse(
-        {
-            "user": user.to_public_dict(),
-            "access_token": access_token,
-            "refresh_token": refresh_token,
-        }
-    )
-    _issue_auth_cookies(resp, request, access_token, refresh_token)
-    return resp
-
-
 @app.post("/api/auth/refresh")
 async def refresh_session(request: Request, payload: Optional[RefreshPayload] = None):
     assert auth_manager is not None
@@ -712,6 +686,69 @@ async def delete_conversation(conversation_id: str, request: Request):
     return {"deleted": True}
 
 
+# ─── Custom Study Coaches API ───
+@app.get("/api/coaches")
+async def list_coaches(request: Request):
+    assert auth_manager is not None
+    user = _require_http_user(request)
+    coaches = await asyncio.to_thread(auth_manager.list_coaches, user.id)
+    return {"coaches": coaches}
+
+
+@app.post("/api/coaches")
+async def create_coach(payload: CoachPayload, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    try:
+        coach = await asyncio.to_thread(
+            auth_manager.create_coach,
+            user.id,
+            payload.name,
+            payload.system_prompt,
+            payload.voice,
+            payload.speech_speed,
+            payload.starter_prompts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"coach": coach}
+
+
+@app.put("/api/coaches/{coach_id}")
+async def update_coach(coach_id: str, payload: CoachPayload, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    try:
+        coach = await asyncio.to_thread(
+            auth_manager.update_coach,
+            user.id,
+            coach_id,
+            payload.name,
+            payload.system_prompt,
+            payload.voice,
+            payload.speech_speed,
+            payload.starter_prompts,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if not coach:
+        raise HTTPException(status_code=404, detail="Coach not found")
+    return {"coach": coach}
+
+
+@app.delete("/api/coaches/{coach_id}")
+async def delete_coach(coach_id: str, request: Request):
+    assert auth_manager is not None
+    _verify_csrf_if_cookie_auth(request)
+    user = _require_http_user(request)
+    deleted = await asyncio.to_thread(auth_manager.delete_coach, user.id, coach_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Coach not found")
+    return {"deleted": True}
+
+
 # ─── Health & Admin Telemetry Endpoints ───
 @app.get("/api/health")
 async def get_health():
@@ -742,7 +779,6 @@ async def get_health():
         "zmq_security": "CURVE+ZAP",
         "zmq_pattern": "DEALER->ROUTER (Least-Inflight)",
         "auth_mode": "JWT+Refresh+WS-Ticket+RBAC",
-        "demo_auth_enabled": auth_manager.demo_enabled,
         "coordination_backend": auth_manager.coordination_mode,
         "supported_codecs": sorted(SUPPORTED_CODECS),
         "active_sessions": auth_manager.total_active_sessions(),
@@ -762,7 +798,6 @@ async def get_admin_overview(request: Request):
         "active_ws_sessions": auth_manager.total_active_sessions(),
         "registered_users": auth_manager.count_users(),
         "coordination_backend": auth_manager.coordination_mode,
-        "demo_auth_enabled": auth_manager.demo_enabled,
         "workers": {"stt": stt_ping, "tts": tts_ping},
         "role_policies": {
             role: {
@@ -943,16 +978,45 @@ async def websocket_endpoint(websocket: WebSocket):
             await websocket.close(code=1003, reason="Invalid JSON config")
             return
 
-        tts_voice = str(config.get("tts_voice", "af_heart"))
         stt_model = str(config.get("stt_model", "small.en"))
         coach_mode = str(config.get("coach_mode", "socratic"))
-        if coach_mode not in COACH_PROMPTS:
-            coach_mode = "socratic"
+        coach_id = str(config.get("coach_id") or "").strip()
+        custom_system_prompt = str(config.get("system_prompt") or "").strip()
+        custom_coach_name = str(config.get("coach_name") or "").strip()
+
         audio_codec = str(config.get("audio_codec", "pcm16")).lower()
         if audio_codec not in SUPPORTED_CODECS:
             audio_codec = "pcm16"
+
+        coach_doc = (
+            await asyncio.to_thread(auth_manager.get_coach, user.id, coach_id)
+            if coach_id
+            else None
+        )
+        if coach_doc:
+            base_prompt = coach_doc["system_prompt"]
+            coach_label = coach_doc["name"]
+            tts_voice = str(config.get("tts_voice") or coach_doc["voice"] or "af_heart")
+            raw_speed = config.get("speech_speed", coach_doc["speech_speed"])
+        elif custom_system_prompt:
+            base_prompt = custom_system_prompt[:4000]
+            coach_label = (
+                custom_coach_name[:80]
+                if custom_coach_name
+                else str(coach_mode or "Custom Coach")[:80]
+            )
+            tts_voice = str(config.get("tts_voice", "af_heart"))
+            raw_speed = config.get("speech_speed", 1.0)
+        else:
+            if coach_mode not in COACH_PROMPTS:
+                coach_mode = "socratic"
+            base_prompt = COACH_PROMPTS[coach_mode]
+            coach_label = custom_coach_name[:80] if custom_coach_name else coach_mode
+            tts_voice = str(config.get("tts_voice", "af_heart"))
+            raw_speed = config.get("speech_speed", 1.0)
+
         try:
-            speech_speed = max(0.75, min(1.4, float(config.get("speech_speed", 1.0))))
+            speech_speed = max(0.75, min(1.4, float(raw_speed)))
         except (TypeError, ValueError):
             speech_speed = 1.0
 
@@ -972,7 +1036,7 @@ async def websocket_endpoint(websocket: WebSocket):
 
         requested_conv_id = config.get("conversation_id")
         conv_id = await asyncio.to_thread(
-            auth_manager.ensure_conversation, user.id, requested_conv_id, coach_mode
+            auth_manager.ensure_conversation, user.id, requested_conv_id, coach_label
         )
         rolling_summary, persisted_history = await asyncio.to_thread(
             auth_manager.get_conversation_context, user.id, conv_id, 12
@@ -980,7 +1044,6 @@ async def websocket_endpoint(websocket: WebSocket):
 
         vad_state = vad_engine.SileroVadConnectionState()
         voice_spec = f"{tts_voice}|{speech_speed:.2f}"
-        base_prompt = COACH_PROMPTS[coach_mode]
         history: List[Dict[str, str]] = [
             {"role": m["role"], "content": m["content"]} for m in persisted_history
         ]
@@ -1006,12 +1069,14 @@ async def websocket_endpoint(websocket: WebSocket):
                 "type": "session_ready",
                 "user": user.to_public_dict(),
                 "conversation_id": conv_id,
+                "coach_name": coach_label,
                 "history": persisted_history,
                 "rolling_summary": summary_state,
                 "config": {
                     "tts_voice": tts_voice,
                     "stt_model": stt_model,
-                    "coach_mode": coach_mode,
+                    "coach_mode": coach_label,
+                    "coach_name": coach_label,
                     "speech_speed": speech_speed,
                     "audio_codec": audio_codec,
                 },

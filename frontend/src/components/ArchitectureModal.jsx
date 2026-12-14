@@ -235,9 +235,9 @@ export default function ArchitectureModal({ open, onClose, health }) {
                     re-read live DB roles and revoke token families on replay.
                   </li>
                   <li>
-                    <strong>CSRF + Anti-CSWSH + Demo Gate:</strong> Cookie mutations enforce
-                    double-submit <code>X-CSRF-Token</code> + <code>Origin == Host</code>;{" "}
-                    <code>ENABLE_DEMO_AUTH=false</code> locks demo logins in production.
+                    <strong>CSRF + Anti-CSWSH + Startup Admin:</strong> Cookie mutations enforce
+                    double-submit <code>X-CSRF-Token</code> + <code>Origin == Host</code>, and a
+                    single admin account is bootstrapped on startup.
                   </li>
                   <li>
                     <strong>Multi-Replica State:</strong> <code>RedisCoordinationBackend</code>{" "}

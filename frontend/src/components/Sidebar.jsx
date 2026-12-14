@@ -1,4 +1,4 @@
-import { ActivityIcon, AudioWaveform, HistoryIcon, HomeIcon } from "lucide-react";
+import { ActivityIcon, AudioWaveform, HistoryIcon, HomeIcon, SettingsIcon } from "lucide-react";
 import { getUserAvatar } from "../lib/avatars";
 
 export default function Sidebar({
@@ -8,6 +8,7 @@ export default function Sidebar({
   conversationCount = 0,
   workersReady = null,
 }) {
+  const isAdmin = user?.role === "admin";
   const statusDotClass =
     workersReady === true
       ? "bg-success"
@@ -58,15 +59,28 @@ export default function Sidebar({
 
         <button
           type="button"
-          onClick={() => onSelectTab?.("status")}
+          onClick={() => onSelectTab?.("settings")}
           className={`btn btn-ghost justify-start w-full gap-3 px-3 normal-case ${
-            navTab === "status" ? "btn-active" : ""
+            navTab === "settings" ? "btn-active" : ""
           }`}
         >
-          <ActivityIcon className="size-5 text-base-content opacity-70" />
-          <span>System Status</span>
-          <span className={`size-2 rounded-full ml-auto ${statusDotClass}`} />
+          <SettingsIcon className="size-5 text-base-content opacity-70" />
+          <span>Settings</span>
         </button>
+
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={() => onSelectTab?.("status")}
+            className={`btn btn-ghost justify-start w-full gap-3 px-3 normal-case ${
+              navTab === "status" ? "btn-active" : ""
+            }`}
+          >
+            <ActivityIcon className="size-5 text-base-content opacity-70" />
+            <span>System Status</span>
+            <span className={`size-2 rounded-full ml-auto ${statusDotClass}`} />
+          </button>
+        )}
       </nav>
 
       <div className="p-4 border-t border-base-300 mt-auto">

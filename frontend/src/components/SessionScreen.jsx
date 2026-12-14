@@ -8,15 +8,14 @@ import {
   SendIcon,
   StopCircleIcon,
 } from "lucide-react";
-import { STARTER_PROMPTS_BY_MODE } from "../constants";
 import { getUserAvatar } from "../lib/avatars";
 
 const PIPELINE_LABELS = {
-  listening: "Listening via AudioWorklet + FIR + Silero ONNX",
-  processing: "Transcribing locally via Faster-Whisper",
-  thinking: "Streaming reasoning tokens via Groq",
-  speaking: "Synthesizing locally via Kokoro-82M (24 kHz)",
-  muted: "Microphone muted",
+  listening: "Listening",
+  processing: "Transcribing...",
+  thinking: "Thinking...",
+  speaking: "Speaking",
+  muted: "Muted",
 };
 
 const PIPELINE_BADGES = {
@@ -66,6 +65,7 @@ export default function SessionScreen({
   const [draftText, setDraftText] = useState("");
   const [vizMode, setVizMode] = useState("bars");
   const [showInspector, setShowInspector] = useState(true);
+  const isAdmin = user?.role === "admin";
 
   useEffect(() => {
     if (chatRef.current) {
@@ -203,8 +203,9 @@ export default function SessionScreen({
   };
 
   const latestMetrics = turnHistory[turnHistory.length - 1] || null;
-  const starterPrompts =
-    STARTER_PROMPTS_BY_MODE[sessionConfig?.coachMode] || STARTER_PROMPTS_BY_MODE.socratic;
+  const starterPrompts = Array.isArray(sessionConfig?.starterPrompts)
+    ? sessionConfig.starterPrompts
+    : [];
   const hasMessages = messages.length > 0 || currentAiText;
 
   const pipelineStages = [
@@ -240,6 +241,8 @@ export default function SessionScreen({
       (latestMetrics.tts_first_ms || 0)
     : 0;
 
+  const coachName = sessionConfig?.coachName || sessionConfig?.coachMode || "Study Coach";
+
   return (
     <div className="h-[calc(100dvh-4rem)] flex flex-col bg-base-100">
       {/* Sub-header session controls */}
@@ -248,51 +251,26 @@ export default function SessionScreen({
           <h1 ref={headingRef} tabIndex={-1} className="font-semibold text-sm sm:text-base focus:outline-none">
             Live Coaching Session
           </h1>
-          <span className="badge badge-primary badge-sm">{sessionConfig?.coachMode}</span>
-          <span className="badge badge-ghost badge-sm font-mono hidden sm:inline-flex">
-            {sessionConfig?.voice}
-          </span>
-          <span className="badge badge-ghost badge-sm font-mono hidden md:inline-flex">
-            {sessionConfig?.model}
-          </span>
-          <span className="badge badge-ghost badge-sm font-mono hidden md:inline-flex">
-            {sessionConfig?.audioCodec || "pcm16"}
-          </span>
+          <span className="badge badge-primary badge-sm">{coachName}</span>
         </div>
 
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            className={`btn btn-xs sm:btn-sm gap-1.5 ${showInspector ? "btn-neutral" : "btn-ghost"}`}
-            onClick={() => setShowInspector((prev) => !prev)}
-          >
-            <PanelRightIcon className="size-4" />
-            <span className="hidden sm:inline">Inspector</span>
-            {latestMetrics?.ttfa_ms != null && (
-              <span className="badge badge-primary badge-xs font-mono">
-                {formatDurationMs(latestMetrics.ttfa_ms)}
-              </span>
-            )}
-          </button>
-
-          <span
-            className={`badge badge-sm gap-1.5 ${
-              status === "connected" ? "badge-success badge-outline" : "badge-ghost"
-            }`}
-          >
-            <span
-              className={`size-1.5 rounded-full ${
-                status === "connected" ? "bg-success" : "bg-base-content/40"
-              }`}
-            />
-            {status === "connected" ? "Connected" : "Connecting..."}
-          </span>
-
-          <button type="button" className="btn btn-error btn-xs sm:btn-sm gap-1" onClick={onEnd}>
-            <PhoneOffIcon className="size-3.5" />
-            <span>End Session</span>
-          </button>
-        </div>
+        {isAdmin && (
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              className={`btn btn-xs sm:btn-sm gap-1.5 ${showInspector ? "btn-neutral" : "btn-ghost"}`}
+              onClick={() => setShowInspector((prev) => !prev)}
+            >
+              <PanelRightIcon className="size-4" />
+              <span className="hidden sm:inline">Inspector</span>
+              {latestMetrics?.ttfa_ms != null && (
+                <span className="badge badge-primary badge-xs font-mono">
+                  {formatDurationMs(latestMetrics.ttfa_ms)}
+                </span>
+              )}
+            </button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -385,27 +363,30 @@ export default function SessionScreen({
                 <div className="space-y-1 max-w-md">
                   <h2 className="text-lg font-semibold">
                     {micAvailable
-                      ? "Speak naturally or pick a starter prompt"
+                      ? starterPrompts.length > 0
+                        ? "Speak naturally or pick a starter prompt"
+                        : "Speak naturally or type a message below"
                       : "Microphone unavailable — type a prompt below"}
                   </h2>
                   <p className="text-xs opacity-70">
-                    15-tap anti-aliasing FIR + Shared Silero ONNX VAD triggers Faster-Whisper and
-                    Kokoro-82M automatically on pauses.
+                    Speak naturally — your coach will automatically respond when you pause.
                   </p>
                 </div>
-                <div className="flex flex-wrap justify-center gap-2 max-w-xl">
-                  {starterPrompts.map((prompt) => (
-                    <button
-                      key={prompt}
-                      type="button"
-                      className="btn btn-outline btn-xs sm:btn-sm normal-case"
-                      disabled={!canSendText}
-                      onClick={() => onSendText?.(prompt)}
-                    >
-                      {prompt}
-                    </button>
-                  ))}
-                </div>
+                {starterPrompts.length > 0 && (
+                  <div className="flex flex-wrap justify-center gap-2 max-w-xl">
+                    {starterPrompts.map((prompt) => (
+                      <button
+                        key={prompt}
+                        type="button"
+                        className="btn btn-outline btn-xs sm:btn-sm normal-case"
+                        disabled={!canSendText}
+                        onClick={() => onSendText?.(prompt)}
+                      >
+                        {prompt}
+                      </button>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
@@ -416,13 +397,13 @@ export default function SessionScreen({
                   <div className="chat-image avatar">
                     <div className="w-9 rounded-full">
                       <img
-                        src={getUserAvatar(isUser ? user?.name : "Study Coach")}
-                        alt={isUser ? user?.name || "You" : "Study Coach"}
+                        src={getUserAvatar(isUser ? user?.name : coachName)}
+                        alt={isUser ? user?.name || "You" : coachName}
                       />
                     </div>
                   </div>
                   <div className="chat-header text-xs opacity-70 mb-1 flex items-center gap-1.5">
-                    <span>{isUser ? user?.name || "You" : "Study Coach"}</span>
+                    <span>{isUser ? user?.name || "You" : coachName}</span>
                     {msg.interrupted && (
                       <span className="badge badge-warning badge-xs">BARGE-IN</span>
                     )}
@@ -434,7 +415,7 @@ export default function SessionScreen({
                   >
                     {msg.text}
                   </div>
-                  {msg.metrics && (
+                  {isAdmin && msg.metrics && (
                     <div className="chat-footer opacity-60 text-[11px] font-mono mt-1 flex flex-wrap gap-2">
                       {msg.metrics.stt_ms !== null && (
                         <span>STT {formatDurationMs(msg.metrics.stt_ms)}</span>
@@ -460,11 +441,11 @@ export default function SessionScreen({
               <div className="chat chat-start">
                 <div className="chat-image avatar">
                   <div className="w-9 rounded-full">
-                    <img src={getUserAvatar("Study Coach")} alt="Study Coach" />
+                    <img src={getUserAvatar(coachName)} alt={coachName} />
                   </div>
                 </div>
                 <div className="chat-header text-xs opacity-70 mb-1 flex items-center gap-1.5">
-                  <span>Study Coach</span>
+                  <span>{coachName}</span>
                   <span className="loading loading-dots loading-xs text-primary" />
                 </div>
                 <div className="chat-bubble bg-base-100 text-base-content border border-base-300 text-sm leading-relaxed">
@@ -513,23 +494,43 @@ export default function SessionScreen({
                     className={`btn btn-sm gap-1.5 ${isBusy ? "btn-error" : "btn-ghost"}`}
                     onClick={onInterrupt}
                     disabled={!isBusy}
-                    title="Cancel in-flight LLM + TTS + worker queue (Esc)"
+                    title="Stop current response (Esc)"
                   >
                     <StopCircleIcon className="size-4" />
                     <span>Interrupt (Esc)</span>
                   </button>
                 </div>
 
-                <label className="label cursor-pointer gap-2 py-0">
-                  <span className="label-text text-xs font-medium">Hands-Free Barge-In</span>
-                  <input
-                    type="checkbox"
-                    className="toggle toggle-primary toggle-sm"
-                    checked={autoBargeIn}
-                    onChange={(e) => onToggleAutoBargeIn?.(e.target.checked)}
-                    disabled={!micAvailable}
-                  />
-                </label>
+                <div className="flex flex-wrap items-center gap-3">
+                  <label className="label cursor-pointer gap-2 py-0">
+                    <span className="label-text text-xs font-medium">Hands-Free Barge-In</span>
+                    <input
+                      type="checkbox"
+                      className="toggle toggle-primary toggle-sm"
+                      checked={autoBargeIn}
+                      onChange={(e) => onToggleAutoBargeIn?.(e.target.checked)}
+                      disabled={!micAvailable}
+                    />
+                  </label>
+
+                  <span
+                    className={`badge badge-sm gap-1.5 ${
+                      status === "connected" ? "badge-success badge-outline" : "badge-ghost"
+                    }`}
+                  >
+                    <span
+                      className={`size-1.5 rounded-full ${
+                        status === "connected" ? "bg-success" : "bg-base-content/40"
+                      }`}
+                    />
+                    {status === "connected" ? "Connected" : "Connecting..."}
+                  </span>
+
+                  <button type="button" className="btn btn-error btn-sm gap-1" onClick={onEnd}>
+                    <PhoneOffIcon className="size-3.5" />
+                    <span>End Session</span>
+                  </button>
+                </div>
               </div>
 
               <form className="flex gap-2" onSubmit={handleSubmit}>
@@ -541,7 +542,7 @@ export default function SessionScreen({
                   placeholder={
                     isBusy
                       ? "Press Esc or click Interrupt to speak mid-turn..."
-                      : "Ask a technical question or test Kokoro-82M synthesis..."
+                      : "Type a message or question..."
                   }
                   disabled={!canSendText}
                 />
@@ -559,7 +560,7 @@ export default function SessionScreen({
         </section>
 
         {/* Collapsible Right Telemetry Inspector */}
-        {showInspector && (
+        {isAdmin && showInspector && (
           <aside
             className="hidden lg:flex w-80 border-l border-base-300 bg-base-200/40 p-4 flex-col gap-4 overflow-y-auto shrink-0"
             aria-label="Live pipeline telemetry"

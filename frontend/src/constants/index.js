@@ -161,37 +161,6 @@ export const THEMES = [
   },
 ];
 
-export const COACH_MODES = [
-  {
-    id: "interview",
-    label: "Placement Interviewer",
-    badge: "SYSTEMS GRILL",
-    focus: "Trade-offs & Security",
-    desc: "Probes architectural trade-offs, memory footprint, concurrency & security like a senior panel.",
-  },
-  {
-    id: "socratic",
-    label: "Socratic Study Coach",
-    badge: "GUIDED",
-    focus: "Active Recall",
-    desc: "Guides you to the answer step-by-step with crisp follow-up questions instead of spoiling it.",
-  },
-  {
-    id: "concept",
-    label: "First-Principles Mentor",
-    badge: "CONCEPTUAL",
-    focus: "Deep Intuition",
-    desc: "Breaks down dense OS, networking, and ML concepts using clear real-world analogies.",
-  },
-  {
-    id: "quiz",
-    label: "Rapid-Fire Oral Drill",
-    badge: "TIMED DRILL",
-    focus: "Fast Recall",
-    desc: "Fast technical verification with instant one-line feedback and the next sharp prompt.",
-  },
-];
-
 export const KOKORO_VOICES = [
   { id: "af_heart", label: "Heart", region: "US", gender: "Female", style: "Warm · Clear" },
   { id: "af_bella", label: "Bella", region: "US", gender: "Female", style: "Crisp · Studio" },
@@ -212,29 +181,6 @@ export const STT_MODELS = [
 ];
 
 export const CODECS = [
-  { id: "pcm16", label: "PCM-16 Studio", rate: "640 kbps", desc: "Uncompressed 16kHz / 24kHz PCM" },
-  { id: "mulaw8", label: "G.711 μ-law", rate: "320 kbps", desc: "2× wire compression · low bandwidth" },
+  { id: "pcm16", label: "High Quality", rate: "Standard", desc: "Clear studio audio" },
+  { id: "mulaw8", label: "Low Bandwidth", rate: "Data Saver", desc: "Uses less bandwidth" },
 ];
-
-export const STARTER_PROMPTS_BY_MODE = {
-  interview: [
-    "Grill me on why shared ONNX VAD beats copy.deepcopy",
-    "Ask me about CANCEL frames and deadlines in ZeroMQ",
-    "Challenge my 15m JWT refresh rotation & CSRF defense",
-  ],
-  socratic: [
-    "Quiz me on virtual memory page faults",
-    "Walk me through consistent hashing step by step",
-    "Explain CAP theorem trade-offs with an example",
-  ],
-  concept: [
-    "Explain why an anti-aliasing FIR filter prevents STT noise",
-    "How does Curve25519 key exchange work conceptually?",
-    "Why does an adaptive EWMA jitter buffer smooth playback?",
-  ],
-  quiz: [
-    "Start a 5-question OS concurrency rapid-fire drill",
-    "Test me on database isolation levels and anomalies",
-    "Drill me on TCP congestion control vs flow control",
-  ],
-};

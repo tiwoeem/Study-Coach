@@ -2,7 +2,6 @@ import {
   ActivityIcon,
   AudioWaveform,
   LayersIcon,
-  LockIcon,
   LogOutIcon,
 } from "lucide-react";
 import ThemeSelector from "./ThemeSelector";
@@ -18,11 +17,18 @@ export default function Navbar({
   onLogout,
   workersReady = null,
 }) {
-  const canViewTelemetry = Boolean(user?.policy?.can_view_telemetry);
+  const isAdmin = user?.role === "admin";
+
+  const mobileTabs = [
+    { id: "studio", label: "Studio" },
+    { id: "history", label: "Saved" },
+    { id: "settings", label: "Settings" },
+    ...(isAdmin ? [{ id: "status", label: "Status" }] : []),
+  ];
 
   return (
     <nav className="bg-base-200 border-b border-base-300 sticky top-0 z-30 h-16 flex items-center shrink-0">
-      <div className="container mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="w-full px-4 sm:px-6">
         <div className="flex items-center justify-between w-full gap-2">
           <div className={`flex items-center gap-2.5 ${showSidebar ? "lg:hidden" : ""}`}>
             <AudioWaveform className="size-8 text-primary shrink-0" />
@@ -33,11 +39,7 @@ export default function Navbar({
 
           {!isInSession && showSidebar && (
             <div className="flex lg:hidden items-center gap-1">
-              {[
-                { id: "studio", label: "Studio" },
-                { id: "history", label: "Saved" },
-                { id: "status", label: "Status" },
-              ].map((t) => (
+              {mobileTabs.map((t) => (
                 <button
                   key={t.id}
                   type="button"
@@ -51,7 +53,7 @@ export default function Navbar({
           )}
 
           <div className="flex items-center gap-2 sm:gap-3 ml-auto">
-            {workersReady !== null && (
+            {isAdmin && workersReady !== null && (
               <span
                 className={`hidden md:inline-flex badge badge-sm gap-1.5 ${
                   workersReady ? "badge-success badge-outline" : "badge-warning badge-outline"
@@ -66,17 +68,19 @@ export default function Navbar({
               </span>
             )}
 
-            <button
-              type="button"
-              onClick={onOpenArch}
-              className="btn btn-ghost btn-sm gap-1.5 normal-case"
-              title="Inspect System Design Specification"
-            >
-              <LayersIcon className="size-4 text-base-content opacity-75" />
-              <span className="hidden sm:inline">Architecture</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={onOpenArch}
+                className="btn btn-ghost btn-sm gap-1.5 normal-case"
+                title="Inspect System Design Specification"
+              >
+                <LayersIcon className="size-4 text-base-content opacity-75" />
+                <span className="hidden sm:inline">Architecture</span>
+              </button>
+            )}
 
-            {canViewTelemetry ? (
+            {isAdmin && (
               <a
                 href="/dashboard"
                 target="_blank"
@@ -87,14 +91,6 @@ export default function Navbar({
                 <ActivityIcon className="size-4 text-primary" />
                 <span className="hidden sm:inline">Telemetry</span>
               </a>
-            ) : (
-              <span
-                className="hidden sm:inline-flex items-center gap-1 px-2 py-1 text-xs opacity-50"
-                title="RBAC: /dashboard and /metrics/ require Admin role"
-              >
-                <LockIcon className="size-3.5" />
-                <span>Admin</span>
-              </span>
             )}
 
             <ThemeSelector />

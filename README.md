@@ -18,7 +18,7 @@ An ultra-low-latency, concurrent **Speech-to-Speech AI Study & Placement Intervi
   - Multi-endpoint `DEALER` pool probes workers via `PING`/`PONG` every 5s, routes requests by weighted inflight depth, tags every RPC with `trace_id` and `deadline_ms`, and sends `CANCEL <req_id>` immediately on client barge-in so stale jobs never burn worker CPU.
 - **Zero-Trust AuthN, Refresh Rotation, Multi-Replica Coordination & Conversations ([backend/auth.py](backend/auth.py))**:
   - Non-blocking `asyncio.to_thread` `scrypt` + bounded semaphore + per-IP login rate limits (`429`).
-  - `ENABLE_DEMO_AUTH` gating (`false` in production Docker image, `true` in local `./start.sh` dev).
+  - Single startup admin account bootstrap (`ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`, defaulting to `admin@studycoach.local`).
   - `15 min` HS256 access JWTs + rotating `7 d` `HttpOnly; SameSite=Strict` refresh tokens with reuse-replay family revocation + double-submit `X-CSRF-Token` + single-use 30s WS tickets (`POST /api/auth/ws-ticket`) + CSWSH `Origin == Host` verification.
   - Pluggable `RedisCoordinationBackend` (`REDIS_URL`) or atomic SQLite WAL fallback (`DELETE ... RETURNING` + TTL session leases) across Gateway replicas.
   - Resumable SQLite conversations (`/api/conversations`) with pinned-topic rolling summary compaction.
@@ -51,7 +51,7 @@ Or run services individually:
 ```bash
 ./venv/bin/python backend/stt_worker.py --workers 4 --precision int8
 ./venv/bin/python backend/tts_worker.py --processes 2
-ENABLE_DEMO_AUTH=true ./venv/bin/uvicorn backend.gateway_service:app --host 0.0.0.0 --port 8000
+./venv/bin/uvicorn backend.gateway_service:app --host 0.0.0.0 --port 8000
 ```
 
 ### Verification Suite

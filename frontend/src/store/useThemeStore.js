@@ -9,7 +9,7 @@ function applyThemeAttr(theme) {
 }
 
 const initialTheme =
-  (typeof localStorage !== "undefined" && localStorage.getItem(STORAGE_KEY)) || "coffee";
+  (typeof localStorage !== "undefined" && localStorage.getItem(STORAGE_KEY)) || "forest";
 applyThemeAttr(initialTheme);
 
 export const useThemeStore = create((set) => ({

@@ -20,8 +20,7 @@ RUN pip install --no-cache-dir -r requirements.gateway.txt && \
 COPY backend/ ./backend/
 COPY --from=build /build/dist ./frontend/dist/
 
-ENV APP_ENV=production \
-    ENABLE_DEMO_AUTH=false
+ENV APP_ENV=production
 
 EXPOSE 8000
 CMD ["uvicorn", "backend.gateway_service:app", "--host", "0.0.0.0", "--port", "8000"]

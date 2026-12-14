@@ -20,6 +20,7 @@ export default function App() {
   const [healthError, setHealthError] = useState(false);
   const [navTab, setNavTab] = useState("studio");
   const [conversations, setConversations] = useState([]);
+  const [coaches, setCoaches] = useState([]);
 
   const authHeadingRef = useRef(null);
   const setupHeadingRef = useRef(null);
@@ -47,6 +48,7 @@ export default function App() {
     runViewTransition(() => {
       setUser(null);
       setConversations([]);
+      setCoaches([]);
       setAuthMessage("Your session expired. Please sign in again.");
     }, authHeadingRef);
   }, [runViewTransition]);
@@ -90,6 +92,21 @@ export default function App() {
       }
     } catch {
       // Ignore transient conversation load errors
+    }
+  }, []);
+
+  const loadCoaches = useCallback(async () => {
+    try {
+      const res = await fetch("/api/coaches", {
+        credentials: "include",
+        cache: "no-store",
+      });
+      if (res.ok) {
+        const data = await res.json();
+        setCoaches(data.coaches || []);
+      }
+    } catch {
+      // Ignore transient coach load errors
     }
   }, []);
 
@@ -159,13 +176,15 @@ export default function App() {
   useEffect(() => {
     if (user) {
       loadConversations();
+      loadCoaches();
     }
-  }, [user, status, loadConversations]);
+  }, [user, status, loadConversations, loadCoaches]);
 
   const handleAuthenticated = useCallback(
     (nextUser) => {
       runViewTransition(() => {
         setAuthMessage("");
+        setArchOpen(false);
         setNavTab("studio");
         setUser(nextUser);
       }, setupHeadingRef);
@@ -185,8 +204,11 @@ export default function App() {
       // Ignore logout network error
     }
     runViewTransition(() => {
+      setArchOpen(false);
+      setNavTab("studio");
       setUser(null);
       setConversations([]);
+      setCoaches([]);
     }, authHeadingRef);
   }, [endSession, runViewTransition]);
 
@@ -206,6 +228,16 @@ export default function App() {
     }, setupHeadingRef);
   }, [endSession, runViewTransition]);
 
+  const isAdmin = user?.role === "admin";
+  const effectiveNavTab = !isAdmin && navTab === "status" ? "studio" : navTab;
+  const handleSelectTab = useCallback(
+    (nextTab) => {
+      if (!isAdmin && nextTab === "status") return;
+      setNavTab(nextTab);
+    },
+    [isAdmin]
+  );
+
   const isInSession = Boolean(user) && (status === "connecting" || status === "connected");
   const workersReady = health ? Boolean(health.stt_worker && health.tts_worker) : null;
 
@@ -218,17 +250,15 @@ export default function App() {
       {!user ? (
         <AuthScreen
           onAuthenticated={handleAuthenticated}
-          onOpenArch={() => setArchOpen(true)}
           headingRef={authHeadingRef}
           authMessage={authMessage}
-          health={health}
         />
       ) : !isInSession ? (
         <Layout
           showSidebar={true}
           user={user}
-          navTab={navTab}
-          onSelectTab={setNavTab}
+          navTab={effectiveNavTab}
+          onSelectTab={handleSelectTab}
           conversationCount={conversations.length}
           workersReady={workersReady}
           isInSession={false}
@@ -237,8 +267,10 @@ export default function App() {
         >
           <SetupScreen
             user={user}
-            navTab={navTab}
-            onSelectTab={setNavTab}
+            navTab={effectiveNavTab}
+            onSelectTab={handleSelectTab}
+            coaches={coaches}
+            onCoachesChange={setCoaches}
             conversations={conversations}
             onConversationsChange={setConversations}
             health={health}
@@ -254,8 +286,8 @@ export default function App() {
         <Layout
           showSidebar={false}
           user={user}
-          navTab={navTab}
-          onSelectTab={setNavTab}
+          navTab={effectiveNavTab}
+          onSelectTab={handleSelectTab}
           conversationCount={conversations.length}
           workersReady={workersReady}
           isInSession={true}
@@ -293,7 +325,7 @@ export default function App() {
       )}
 
       <ArchitectureModal
-        open={archOpen}
+        open={archOpen && isAdmin}
         onClose={() => setArchOpen(false)}
         health={health}
       />
