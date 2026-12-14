@@ -2,7 +2,9 @@ fastapi
 uvicorn[standard]
 websockets
 numpy
+onnxruntime
 groq
 pyzmq
+redis
 prometheus-client
 packaging

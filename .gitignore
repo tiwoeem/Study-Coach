@@ -9,6 +9,7 @@ __pycache__/
 # Logs and Data
 *.log
 *.pcm
+!scripts/test_payload.pcm
 *.wav
 logs/
 
@@ -31,3 +32,7 @@ docker-compose.override.yml
 frontend/node_modules/
 frontend/dist/
 frontend_dist/
+
+# Local Neural Models & Auth Database
+models/
+data/
