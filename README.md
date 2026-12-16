@@ -2,7 +2,7 @@
 
 [![CI — Build, Boot & Test](https://github.com/tiwoeeeem/study-coach/actions/workflows/ci.yml/badge.svg)](https://github.com/tiwoeeeem/study-coach/actions/workflows/ci.yml)
 
-An ultra-low-latency, concurrent **Speech-to-Speech AI Study & Placement Interview Coach** built on a decoupled **Many-to-Few (M:N) local inference microservices architecture**, **Least-Inflight ZeroMQ `DEALER`/`ROUTER` multiplexing over Curve25519 + ZAP**, **Redis / SQLite WAL multi-replica coordination**, **15-minute JWT + rotating refresh security**, **15-tap FIR anti-aliasing `AudioWorklet` capture**, and split **queue vs inference Prometheus telemetry**.
+An ultra-low-latency, concurrent **Speech-to-Speech AI Study Coach** built on a decoupled **Many-to-Few (M:N) local inference microservices architecture**, **Least-Inflight ZeroMQ `DEALER`/`ROUTER` multiplexing over Curve25519 + ZAP**, **MySQL multi-replica coordination**, **15-minute JWT + rotating refresh security**.
 
 ---
 
@@ -20,8 +20,8 @@ An ultra-low-latency, concurrent **Speech-to-Speech AI Study & Placement Intervi
   - Non-blocking `asyncio.to_thread` `scrypt` + bounded semaphore + per-IP login rate limits (`429`).
   - Single startup admin account bootstrap (`ADMIN_BOOTSTRAP_EMAIL` / `ADMIN_BOOTSTRAP_PASSWORD`, defaulting to `admin@studycoach.local`).
   - `15 min` HS256 access JWTs + rotating `7 d` `HttpOnly; SameSite=Strict` refresh tokens with reuse-replay family revocation + double-submit `X-CSRF-Token` + single-use 30s WS tickets (`POST /api/auth/ws-ticket`) + CSWSH `Origin == Host` verification.
-  - Pluggable `RedisCoordinationBackend` (`REDIS_URL`) or atomic SQLite WAL fallback (`DELETE ... RETURNING` + TTL session leases) across Gateway replicas.
-  - Resumable SQLite conversations (`/api/conversations`) with pinned-topic rolling summary compaction.
+  - Pluggable `RedisCoordinationBackend` (`REDIS_URL`) or transactional MySQL fallback (`SELECT ... FOR UPDATE` + TTL session leases) across Gateway replicas.
+  - Resumable MySQL conversations (`/api/conversations`) with pinned-topic rolling summary compaction.
 - **DSP & Adaptive Playout Frontend ([frontend/](frontend/))**:
   - Off-main-thread `AudioWorklet` ([pcm-capture-worklet.js](frontend/public/pcm-capture-worklet.js)) runs a **15-tap Hamming-windowed Sinc low-pass FIR filter ($f_c = 7.4\text{ kHz}$)** before downsampling, supports optional **ITU-T G.711 `mulaw8`** 2× wire compression ([backend/audio_codec.py](backend/audio_codec.py)), abbreviation-safe `ClauseChunker` ([backend/text_chunker.py](backend/text_chunker.py)), and an **RFC 3550 EWMA adaptive playout jitter buffer (`15–80 ms`)** with 3ms cosine anti-click ramps.
 
@@ -48,6 +48,7 @@ cp .env.example .env
 ```
 
 Or run services individually:
+
 ```bash
 ./venv/bin/python backend/stt_worker.py --workers 4 --precision int8
 ./venv/bin/python backend/tts_worker.py --processes 2

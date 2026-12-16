@@ -1,4 +1,22 @@
 services:
+  mysql:
+    image: mysql:8.0
+    ports:
+      - "${MYSQL_HOST_PORT:-3306}:3306"
+    environment:
+      - "MYSQL_ROOT_PASSWORD=${MYSQL_ROOT_PASSWORD:-voiceai_root_secret}"
+      - "MYSQL_DATABASE=${MYSQL_DATABASE:-voiceai}"
+      - "MYSQL_USER=${MYSQL_USER:-voiceai}"
+      - "MYSQL_PASSWORD=${MYSQL_PASSWORD:-voiceai_secret}"
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$$MYSQL_ROOT_PASSWORD --silent"]
+      interval: 5s
+      timeout: 5s
+      retries: 15
+      start_period: 15s
+
   redis:
     image: redis:7-alpine
     expose:
@@ -21,6 +39,11 @@ services:
       - "STT_WORKER_ADDR=tcp://stt-worker:5555"
       - "TTS_WORKER_ADDR=tcp://tts-worker:5556"
       - "REDIS_URL=redis://redis:6379/0"
+      - "MYSQL_HOST=${MYSQL_HOST:-mysql}"
+      - "MYSQL_PORT=${MYSQL_PORT:-3306}"
+      - "MYSQL_USER=${MYSQL_USER:-voiceai}"
+      - "MYSQL_PASSWORD=${MYSQL_PASSWORD:-voiceai_secret}"
+      - "MYSQL_DATABASE=${MYSQL_DATABASE:-voiceai}"
       - "LLM_PROVIDER=${LLM_PROVIDER:-cloud}"
       - "LOCAL_LLM_BASE_URL=${LOCAL_LLM_BASE_URL:-http://host.docker.internal:11434}"
       - "LOCAL_LLM_MODEL=${LOCAL_LLM_MODEL:-qwen3:4b}"
@@ -33,6 +56,8 @@ services:
     extra_hosts:
       - "host.docker.internal:host-gateway"
     depends_on:
+      mysql:
+        condition: service_healthy
       redis:
         condition: service_healthy
       stt-worker:
@@ -80,3 +105,6 @@ services:
       timeout: 5s
       retries: 6
       start_period: 10s
+
+volumes:
+  mysql_data:

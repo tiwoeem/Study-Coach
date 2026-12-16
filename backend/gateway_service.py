@@ -2,10 +2,10 @@
 - Bounded queues, frame-size caps (16 KB) & slow-consumer timeouts
 - Shared stateless ONNX Silero VAD (1,280 B/conn) + 448ms endpointing
 - Multi-endpoint Least-Inflight CurveZMQ DEALER->ROUTER + deadlines + CANCEL
-- Redis / Atomic SQLite WAL coordination + 15m JWTs + Refresh rotation + CSRF
+- Redis / Transactional MySQL coordination + 15m JWTs + Refresh rotation + CSRF
 - Non-blocking offloaded scrypt + IP rate limiting + startup admin bootstrap
 - Optional G.711 mulaw8 compression + Abbreviation-safe ClauseChunker
-- Resumable SQLite conversations + rolling digest + end-to-end trace_id
+- Resumable MySQL conversations + rolling digest + end-to-end trace_id
 """
 
 from __future__ import annotations
@@ -207,7 +207,7 @@ backpressure_events_metric = Counter(
 async def lifespan(_app: FastAPI):
     global vad_singleton, llm_client, zmq_context, stt_multiplexer, tts_multiplexer, auth_manager
 
-    print("Initializing SQLite / Redis Auth & Conversation Store...")
+    print("Initializing MySQL / Redis Auth & Conversation Store...")
     auth_manager = auth_mod.AuthManager()
 
     print("Loading shared stateless Silero VAD (ONNX Runtime, no PyTorch)...")
@@ -828,13 +828,14 @@ async def get_dashboard(request: Request):
         if "text/html" in accept:
             return HTMLResponse(
                 content=(
-                    f"<!doctype html><html><body style='font-family:system-ui;background:#090b10;color:#e5e7eb;"
-                    f"display:grid;place-items:center;min-height:100vh;margin:0'>"
-                    f"<div style='max-width:440px;padding:28px;border:1px solid #1f2937;border-radius:14px;background:#111520'>"
-                    f"<h1 style='margin:0 0 8px;font-size:1.15rem'>Observability Restricted ({exc.status_code})</h1>"
-                    f"<p style='color:#9ca3af;font-size:0.9rem;line-height:1.5'>{exc.detail}. "
-                    f"Sign in with an Admin account on the main workbench to view live Prometheus telemetry.</p>"
-                    f"<a href='/' style='display:inline-block;margin-top:12px;color:#60a5fa;text-decoration:none'>← Return to Study Coach</a>"
+                    f"<!doctype html><html data-theme='forest'><body style='font-family:Inter,system-ui,sans-serif;"
+                    f"background:#171212;color:#d6d3d3;display:grid;place-items:center;min-height:100vh;margin:0'>"
+                    f"<div style='max-width:420px;padding:28px;border:1px solid #262020;border-radius:1rem;background:#140f0f'>"
+                    f"<h1 style='margin:0 0 8px;font-size:1.15rem'>Admin Access Required ({exc.status_code})</h1>"
+                    f"<p style='color:rgba(214,211,211,0.65);font-size:0.9rem;line-height:1.5;margin:0 0 16px'>{exc.detail}. "
+                    f"Sign in with an Admin account to view telemetry.</p>"
+                    f"<a href='/' style='display:inline-flex;align-items:center;padding:8px 16px;border-radius:1.9rem;"
+                    f"background:#1eb854;color:#05140a;font-weight:600;font-size:0.85rem;text-decoration:none'>← Back to StudyCoach</a>"
                     f"</div></body></html>"
                 ),
                 status_code=exc.status_code,

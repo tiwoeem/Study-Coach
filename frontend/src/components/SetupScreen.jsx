@@ -142,7 +142,7 @@ export default function SetupScreen({
   const services = [
     {
       label: "Gateway Ingress",
-      detail: `${health?.auth_mode || "JWT+Refresh"} · ${health?.coordination_backend || "sqlite"}`,
+      detail: `${health?.auth_mode || "JWT+Refresh"} · ${health?.coordination_backend || "mysql"}`,
       state: healthError ? "offline" : health?.gateway === "ok" ? "online" : "checking",
     },
     {
@@ -647,7 +647,7 @@ export default function SetupScreen({
                     <div className="py-3 flex justify-between items-center">
                       <span className="opacity-75">Coordination Store</span>
                       <code className="font-mono font-semibold">
-                        {health?.coordination_backend || "sqlite-wal"}
+                        {health?.coordination_backend || "mysql"}
                       </code>
                     </div>
                   </div>

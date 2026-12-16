@@ -7,5 +7,7 @@ groq
 httpx
 pyzmq
 redis
+PyMySQL[rsa]
+cryptography
 prometheus-client
 packaging

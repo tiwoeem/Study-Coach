@@ -12,6 +12,8 @@ httpx
 miniaudio
 pyzmq
 redis
+PyMySQL[rsa]
+cryptography
 prometheus-client
 packaging
 aiohttp

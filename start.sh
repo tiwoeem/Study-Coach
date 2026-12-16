@@ -23,6 +23,24 @@ fi
 
 mkdir -p "$ROOT_DIR/logs"
 
+MYSQL_TARGET_HOST="${MYSQL_HOST:-127.0.0.1}"
+MYSQL_TARGET_PORT="${MYSQL_PORT:-3306}"
+if [ -f "$ROOT_DIR/.env" ]; then
+  ENV_MYSQL_HOST="$(grep -E '^MYSQL_HOST=' "$ROOT_DIR/.env" | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+  ENV_MYSQL_PORT="$(grep -E '^MYSQL_PORT=' "$ROOT_DIR/.env" | tail -n 1 | cut -d '=' -f 2- | tr -d '"' | tr -d "'" || true)"
+  [ -n "$ENV_MYSQL_HOST" ] && MYSQL_TARGET_HOST="$ENV_MYSQL_HOST"
+  [ -n "$ENV_MYSQL_PORT" ] && MYSQL_TARGET_PORT="$ENV_MYSQL_PORT"
+fi
+
+if ! "$PYTHON" -c "import socket; s=socket.create_connection(('${MYSQL_TARGET_HOST}', int('${MYSQL_TARGET_PORT}')), 1.5); s.close()" 2>/dev/null; then
+  if { [ "$MYSQL_TARGET_HOST" = "127.0.0.1" ] || [ "$MYSQL_TARGET_HOST" = "localhost" ]; } && command -v docker >/dev/null 2>&1 && docker info >/dev/null 2>&1; then
+    echo "Starting MySQL container (docker compose up -d mysql)..."
+    MYSQL_HOST_PORT="$MYSQL_TARGET_PORT" docker compose up -d mysql
+  else
+    echo "WARNING: MySQL is not reachable at ${MYSQL_TARGET_HOST}:${MYSQL_TARGET_PORT}. Ensure MySQL is running before gateway startup."
+  fi
+fi
+
 cleanup() {
   echo ""
   echo "Stopping background workers..."

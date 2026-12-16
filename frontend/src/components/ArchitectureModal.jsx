@@ -153,7 +153,7 @@ export default function ArchitectureModal({ open, onClose, health }) {
                     <h3 className="font-semibold">ClauseChunker + Rolling Summary</h3>
                     <p className="text-xs opacity-75 leading-relaxed">
                       Abbreviation-safe chunker avoids splitting on &ldquo;Dr.&rdquo; or
-                      &ldquo;3.12&rdquo;; turns persist in SQLite WAL with pinned-topic rolling compaction.
+                      &ldquo;3.12&rdquo;; turns persist in MySQL with pinned-topic rolling compaction.
                     </p>
                   </div>
                 </div>
@@ -162,7 +162,7 @@ export default function ArchitectureModal({ open, onClose, health }) {
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
                 {[
                   { k: "ZMQ Pattern", v: health?.zmq_pattern || "DEALER->ROUTER" },
-                  { k: "Coordination", v: health?.coordination_backend || "sqlite-wal" },
+                  { k: "Coordination", v: health?.coordination_backend || "mysql" },
                   { k: "TTS Engine", v: health?.tts_engine || "kokoro-82m-onnx" },
                   { k: "Auth Mode", v: health?.auth_mode || "JWT+Refresh+RBAC" },
                 ].map((item) => (
@@ -241,7 +241,7 @@ export default function ArchitectureModal({ open, onClose, health }) {
                   </li>
                   <li>
                     <strong>Multi-Replica State:</strong> <code>RedisCoordinationBackend</code>{" "}
-                    (or atomic SQLite WAL <code>DELETE ... RETURNING</code> fallback) shares 30s WS
+                    (or transactional MySQL <code>SELECT ... FOR UPDATE</code> fallback) shares 30s WS
                     tickets, JTI revocations, TTL session leases, and per-IP/user rate limits.
                   </li>
                 </ul>
